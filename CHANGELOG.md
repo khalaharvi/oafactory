@@ -20,6 +20,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - `roles.runner.by_tier` picks the Runner's model per tier, so low-risk work can use a cheaper model. The tier is predicted from the work order's scope before the run; the Gate still classifies the real change, and the receipt records the model that ran.
 - `oafactory eval`: run the factory on a fixed set of tasks several times, each trial against a fresh in-memory copy of a fixture repository, and grade the outcomes (decision, tier, files changed, and a command run on the result). Reports pass^k, pass@k, cost per task and the tasks that changed against a baseline. An example suite with six tasks, including two the factory must refuse, is in `evals/temperature`.
 - `oafactory dashboard`: a read-only page on `127.0.0.1` showing every repository in the Ledger, its standing and scoreboard, runs in progress, and receipts you can filter and read in plain words. Each receipt also shows the models that ran, the recorded review and its rubric comments, and the run's transcript on request, and an Evals section shows the results of `oafactory eval`. It changes nothing; the page shows the CLI command for each action instead. No new dependencies.
+### Fixed
+
+- On Docker Desktop, the Gateway relay now runs its own `node:26-slim` image instead of the sandbox image, so sandbox images without Node (a Python image for mini-swe-agent, for example) work. Set `OAFACTORY_RELAY_IMAGE` to use a mirror.
 
 ## [0.3.0] - 2026-11-27
 
