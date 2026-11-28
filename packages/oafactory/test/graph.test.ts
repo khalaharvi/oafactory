@@ -3,7 +3,7 @@ import { parseFactoryConfig, parseGatewayConfig } from '../src/config.js';
 import { graphContext, mayOverlap, reviewerContext, runnerContext } from '../src/context.js';
 import { gate } from '../src/gate.js';
 import { Gateway } from '../src/gateway.js';
-import { Graph, GraphStore, ONTOLOGY, buildGraph, nodeId, repoHistory, ruleForBecause, ruleHistory, syncGraph, toJsonLd } from '../src/graph.js';
+import { Graph, GraphStore, ONTOLOGY, buildGraph, contextEffect, currentGraph, describeNode, missedFromReason, nodeId, repoHistory, ruleForBecause, ruleHistory, rulesForFiles, summarizeGraph, syncGraph, toJsonLd } from '../src/graph.js';
 import { runWorkOrder, type HarnessDeps } from '../src/harness.js';
 import { Ledger, Store, openDb } from '../src/ledger.js';
 import { buildReviewPrompt, type ReviewInput } from '../src/reviewer.js';
@@ -337,5 +337,154 @@ models:
     expect(inputs[0]!.context).toBeUndefined();
     expect(res!.gate!.decision).toBe('would_merge');
     expect(logs.filter((l) => l.includes('no factory context')).length).toBe(2);
+  });
+});
+
+describe('knowledge graph: observations', () => {
+  it('finds every rule a change\'s files fall under, not only the ones that set the tier', () => {
+    const files = [
+      { path: 'docs/guide.md', status: 'modified' as const, additions: 1, deletions: 0 },
+      { path: 'src/a.py', status: 'added' as const, additions: 1, deletions: 0 },
+      { path: 'Makefile', status: 'modified' as const, additions: 1, deletions: 0 },
+      { path: 'tests/test_config.py', status: 'modified' as const, additions: 1, deletions: 0 },
+      { path: 'data.bin', status: 'added' as const, additions: 1, deletions: 0 },
+    ];
+    expect(rulesForFiles(config, files)).toEqual(['rule:append_only:tests/', 'rule:default', 'rule:protected:Makefile', 'rule:tier:docs/**', 'rule:tier:src/**']);
+    expect(rulesForFiles(config, [])).toEqual([]);
+  });
+
+  it('links a receipt to the rules observed for its change and commit, beyond what the receipt names', async () => {
+    const r = rig();
+    // A doc edit and a source edit together: the receipt's tier reason names only the source rules.
+    const { change, run } = propose(r, { ...DOC_EDIT, ...SRC_EDIT });
+    await gate(r.deps, change.number);
+    expect(graphOf(r).out(nodeId.receipt(run.id), 'touched').map((n) => n.id).sort()).toEqual(['rule:tier:src/**', 'rule:tier:tests/**']);
+    const observedRules = [
+      ...rulesForFiles(config, await r.host.listFiles(change.number)).map((rule) => ({ change: change.number, head_sha: change.headSha, rule })),
+      // An observation for another commit of the same change, or for a rule the config no longer has, is not linked.
+      { change: change.number, head_sha: 'some-other-commit', rule: 'rule:tier:install/**' },
+      { change: change.number, head_sha: change.headSha, rule: 'rule:tier:gone/**' },
+    ];
+    const g = buildGraph({ repo: r.host.repo, config, receipts: r.ledger.receipts(), outcomes: [], standings: [], runs: r.store.runs(), observedRules });
+    expect(g.out(nodeId.receipt(run.id), 'touched').map((n) => n.id).sort()).toEqual(['rule:tier:docs/**', 'rule:tier:src/**', 'rule:tier:tests/**']);
+  });
+
+  it('reads missing evidence from what the Gate wrote, not from today\'s config', async () => {
+    expect(missedFromReason('Tier 1 bar not met; missing evidence: new_test, review.')).toEqual(['new_test', 'review']);
+    expect(missedFromReason('Tier 2 always goes to a person (x.bin matched no rule; default tier 2). Missing evidence: behavior.')).toEqual(['behavior']);
+    expect(missedFromReason('Tier 3 always goes to a person (Makefile matched protected Makefile). Evidence bar met: checks, budget.')).toEqual([]);
+    expect(missedFromReason('Tier 0 bar met; shadow mode, so a person decides.')).toEqual([]);
+    expect(missedFromReason('Tier 1 bar met and standing held, but no receipt signer is configured, so the Gate will not merge.')).toEqual([]);
+    // A file name quoted inside the reason cannot stand in for the Gate's own ending.
+    expect(missedFromReason('Tier 2 always goes to a person (a. Missing evidence: review. matched no rule; default tier 2). Missing evidence: behavior.')).toEqual(['behavior']);
+    expect(missedFromReason("Change touches paths outside the work order's scope: x; missing evidence: review.")).toBeUndefined();
+    expect(missedFromReason('No work order is recorded for this change, so its scope cannot be checked.')).toBeUndefined();
+
+    // A Tier 1 receipt written when no holdout check was configured stays clean after one is added.
+    const r = rig();
+    const { change, run } = propose(r, SRC_EDIT);
+    await gate(r.deps, change.number);
+    const later = parseFactoryConfig(CONFIG.replace('holdout: []', 'holdout: [secret-suite]'));
+    expect(graphOf(r, later).out(nodeId.receipt(run.id), 'missed')).toEqual([]);
+  });
+
+  it('keeps observations when the graph is rebuilt, and rebuilds when one is added', () => {
+    const db = openDb(':memory:');
+    const ledger = new Ledger(db), store = new Store(db);
+    const deps = { db, ledger, store, repo: 'acme/widgets', config };
+    const graphs = new GraphStore(db);
+    expect(syncGraph(deps).rebuilt).toBe(true);
+    graphs.observeRules('acme/widgets', 7, 'abc', ['rule:tier:src/**', 'rule:tier:src/**']);
+    graphs.observeContext('acme/widgets', '0001-1', 'runner');
+    graphs.observeContext('acme/widgets', '0001-1', 'runner');
+    expect(syncGraph(deps).rebuilt).toBe(true);
+    expect(syncGraph(deps).rebuilt).toBe(false);
+    expect(syncGraph({ ...deps, config: parseFactoryConfig(CONFIG.replace('audit_rate: 0.10', 'audit_rate: 0.5')) }).rebuilt).toBe(true);
+    expect(graphs.observedRules('acme/widgets')).toEqual([{ change: 7, head_sha: 'abc', rule: 'rule:tier:src/**' }]);
+    expect(graphs.observedContext('acme/widgets')).toEqual([{ run_id: '0001-1', role: 'runner' }]);
+    expect(graphs.observedRules('acme/other')).toEqual([]);
+    // Reading the current graph stores nothing.
+    const before = (db.prepare('SELECT fingerprint FROM graph_meta WHERE repo = ?').get('acme/widgets') as { fingerprint: string }).fingerprint;
+    graphs.observeRules('acme/widgets', 8, 'def', ['rule:default']);
+    expect(currentGraph(deps).ofType('PathRule').length).toBeGreaterThan(0);
+    expect((db.prepare('SELECT fingerprint FROM graph_meta WHERE repo = ?').get('acme/widgets') as { fingerprint: string }).fingerprint).toBe(before);
+  });
+
+  it('tells the Reviewer about every rule the files fall under, and counts history across them', async () => {
+    const r = rig();
+    await history(r);
+    const files = [
+      { path: 'src/config.py', status: 'modified' as const, additions: 3, deletions: 1 },
+      { path: 'docs/guide.md', status: 'modified' as const, additions: 1, deletions: 0 },
+    ];
+    const text = reviewerContext(graphOf(r), config, workOrder('0009'), files);
+    expect(text).toContain('Rules that set the tier: `src/**` is tier 1.');
+    expect(text).toContain('Other rules these files fall under: `docs/**` is tier 0.');
+    // Two source changes and one doc change are on record.
+    expect(text).toContain('Earlier changes under these rules: 3.');
+  });
+});
+
+describe('knowledge graph: measuring the context', () => {
+  const GW = parseGatewayConfig(`
+models:
+  oafactory/coder: { provider: anthropic, model: real-coder, key_env: K1, usd_per_mtok: { input: 10, output: 50 } }
+  oafactory/reviewer: { provider: openai, model: real-reviewer, key_env: K2, usd_per_mtok: { input: 5, output: 5 } }
+`);
+  const closers: Array<() => Promise<void>> = [];
+  afterEach(async () => { for (const c of closers.splice(0)) await c(); });
+  const COMMAND = 'printf "%s" "$OAFACTORY_TASK" > docs/task.txt; echo more >> src/config.py';
+  const cfgText = CONFIG.replace('runner:   { use: mini-swe-agent, model: oafactory/coder }', () => `runner:   { use: command, model: oafactory/coder, command: ${JSON.stringify(COMMAND)} }`);
+
+  async function setup(tell: boolean) {
+    const db = openDb(':memory:');
+    const base = rig({ config: cfgText });
+    const ledger = new Ledger(db), store = new Store(db);
+    const r: Rig = { ...base, ledger, store, deps: { ...base.deps, ledger, store } };
+    const gw = new Gateway(GW, store, { env: { K1: 'sk-ant-provider-secret-1234567890', K2: 'sk-openai-provider-secret-1234567890' }, fetch: (async () => { throw new Error('no model is called in this test'); }) as typeof fetch });
+    const server = await gw.listen('127.0.0.1:0');
+    closers.push(server.close);
+    const open = r.host.openChange.bind(r.host);
+    r.host.openChange = async (input) => { const n = await open(input); r.host.passAll((await r.host.getChange(n)).headSha, ['lint', 'test']); return n; };
+    const inputs: ReviewInput[] = [];
+    const deps: HarnessDeps = {
+      host: r.host, gate: r.deps, gateway: gw, gatewayUrl: server.url, sandbox: new LocalSandbox(), transport: new FakeTransport(r.host),
+      reviewer: async (input) => { inputs.push(input); return { verdict: 'approve', comments: [] }; }, now: () => new Date(),
+      context: graphContext({ db, ledger, store, repo: r.host.repo, tell }),
+    };
+    return { db, r, deps, inputs, parsed: parseFactoryConfig(cfgText) };
+  }
+
+  it('a run records the rules its change matched and that its agents were given context', async () => {
+    const { db, r, deps, inputs, parsed } = await setup(true);
+    const [res] = await runWorkOrder(deps, { ...workOrder('0042'), budget: { max_attempts: 1 } });
+    expect(inputs[0]!.context).toContain('Other rules these files fall under: `docs/**` is tier 0.');
+    const g = syncGraph({ db, ledger: r.ledger, store: r.store, repo: r.host.repo, config: parsed }).graph;
+    expect(g.node(nodeId.run('0042-1'))!.props.context).toEqual(['reviewer', 'runner']);
+    // The receipt names src/** as what set the tier; docs/** comes from the observation.
+    expect(g.out(nodeId.receipt('0042-1'), 'touched').map((n) => n.id).sort()).toEqual(['rule:tier:docs/**', 'rule:tier:src/**']);
+    expect(new GraphStore(db).observedRules(r.host.repo).every((o) => o.change === res!.change && o.head_sha === res!.run.head_sha)).toBe(true);
+    expect(contextEffect(g)).toMatchObject({ with_context: { receipts: 1 }, without_context: { receipts: 0 } });
+    expect(summarizeGraph(g)).toMatch(/with context\s+1 changes/);
+  });
+
+  it('with telling switched off the agents get nothing, and the graph still learns from the run', async () => {
+    const { db, r, deps, inputs, parsed } = await setup(false);
+    const [res] = await runWorkOrder(deps, { ...workOrder('0042'), budget: { max_attempts: 1 } });
+    expect(inputs[0]!.context).toBeUndefined();
+    expect(await r.host.readFile('docs/task.txt', (await r.host.getChange(res!.change!)).headSha)).toBe('Do the thing.');
+    const g = syncGraph({ db, ledger: r.ledger, store: r.store, repo: r.host.repo, config: parsed }).graph;
+    expect(g.node(nodeId.run('0042-1'))!.props.context).toEqual([]);
+    expect(g.out(nodeId.receipt('0042-1'), 'touched').map((n) => n.id).sort()).toEqual(['rule:tier:docs/**', 'rule:tier:src/**']);
+    expect(contextEffect(g)).toMatchObject({ with_context: { receipts: 0 }, without_context: { receipts: 1 } });
+  });
+
+  it('describes a node, and returns nothing for an id that is not in the graph', () => {
+    const g = graphOf(rig());
+    const text = describeNode(g, 'check:test')!;
+    expect(text).toContain('check:test  (Check)  test');
+    expect(text).toContain('-provides-> evidence:checks');
+    expect(text).toContain('-gates-> tier:1  (inferred)');
+    expect(describeNode(g, 'check:nope')).toBeUndefined();
   });
 });

@@ -16,6 +16,7 @@ The server is tested by driving it with the official MCP client over stdio, and 
 | Tool | What it does | Changes anything? |
 |---|---|---|
 | `factory_overview` | Reads the project's rules: mode, budget ceilings, risk levels by folder, required checks, standing | No |
+| `factory_graph` | Queries the [knowledge graph](/concepts/knowledge-graph): path rules with what happened to changes that matched them, the risk levels each check blocks, one node and its links, or the background an agent would get for a scope | No |
 | `draft_work_order` | Checks a request and explains what would happen if it ran | No |
 | `save_work_order` | Saves a work order, outside the repository | Writes one file |
 | `list_work_orders` | Lists work orders and what happened to each | No |

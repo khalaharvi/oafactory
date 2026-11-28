@@ -27,8 +27,8 @@ Every node has a type, and every link is a named relation between two types. A l
 | `has_standing` | Repository, Tier | Automatic merging is earned at this tier |
 | `attempt_of`, `opened` | Run, WorkOrder or Change | The run's work order and the change it opened |
 | `issued_for`, `about`, `classified` | Receipt, Run or Change or Tier | What the receipt records |
-| `met`, `missed` | Receipt, EvidenceKind | Evidence that was met, or required and not met |
-| `touched` | Receipt, PathRule | A file that set the change's tier matched this rule |
+| `met`, `missed` | Receipt, EvidenceKind | Evidence that was met, or that the Gate named as required and missing |
+| `touched` | Receipt, PathRule | A file of the change matched this rule |
 | `resolves` | Outcome, Receipt | What happened after the decision |
 | `flaky` | Outcome, Check | The check passed only after failing |
 | `changed` | StandingEvent, Tier | A promotion or demotion |
@@ -44,18 +44,32 @@ Two relations are inferred from the others by fixed rules. No model is involved.
 
 The graph holds no text written by an issue author, a Worker or a model: no intent, no file names, no decision reasons, no review comments. Every label is a spec term, a number, or a string from the base-branch config. That is what makes it safe to quote to an agent.
 
-A receipt is linked to a path rule by reading the end of each line of its tier reason and comparing it with the patterns in the config. The file name at the start of the line, which the Worker chose, is never used.
+A receipt is linked to a path rule by reading the end of each line of its tier reason and comparing it with the patterns in the config. The file name at the start of the line, which the Worker chose, is never used. Missing evidence is read the same way, from the end of the Gate's decision reason.
+
+## What it notes as a run happens
+
+A receipt names only the files that set the tier, and nothing in the Ledger says what an agent was told. So two facts are noted when they are known and kept beside the graph:
+
+- **Every path rule a change's files matched.** `oafactory run` and `oafactory gate` note these when they list the change's files. Only rule ids are kept, never file names.
+- **Which runs were given background**, and whether it went to the Runner, the Reviewer or both.
+
+These are advice like the rest of the graph. They are noted after the Gate has decided, or outside it, and the Gate does not read them.
 
 ## Where it is stored
 
-The graph is kept in three tables, `graph_nodes`, `graph_edges` and `graph_meta`, in the same SQLite file as the Ledger. They are separate from the Ledger's append-only table, and the graph never writes to it.
+Everything is kept in the same SQLite file as the Ledger, in tables separate from the Ledger's append-only one. The graph never writes to the Ledger.
 
-The config and the Ledger remain the only sources of truth. The graph is rebuilt from them whenever either has changed, and it can be deleted at any time without losing anything.
+| Tables | Contents | If deleted |
+|---|---|---|
+| `graph_nodes`, `graph_edges`, `graph_meta` | The graph itself | Rebuilt from the config and the Ledger the next time it is needed |
+| `graph_observed_rules`, `graph_observed_context` | What was noted as runs happened | Lost. Receipts fall back to the rules their own tier reason names, and runs count as having had no background |
+
+The config and the Ledger remain the sources of truth for everything else. The graph is rebuilt whenever the config, the Ledger, the run records or the notes have changed.
 
 ## Looking at it
 
 ```bash
-oafactory graph                        # counts, path rules with their history, checks
+oafactory graph                        # counts, path rules with their history, checks, context comparison
 oafactory graph show tier:1            # one node and its links
 oafactory graph show receipt:0042-1
 oafactory graph --json                 # every node and link
@@ -64,6 +78,8 @@ oafactory graph context work-order.yaml   # what a Runner would be told
 ```
 
 Node ids look like `tier:1`, `evidence:review`, `check:test`, `rule:tier:src/**`, `rule:protected:.github/`, `rule:default`, `workorder:0042`, `run:0042-1`, `change:17`, `receipt:0042-1` and `outcome:0042-1`.
+
+An assistant can ask the same questions through the MCP server's `factory_graph` tool: see [Use it from Claude (MCP)](/guides/mcp). That tool builds the graph in memory and stores nothing.
 
 ## What the agents are told
 
@@ -77,7 +93,7 @@ The Runner's task ends with:
 
 The Reviewer is given, between the task and the diff:
 
-- the tier of the change in front of it and the rules that set it;
+- the tier of the change in front of it, the rules that set it, and any other rules its files fall under;
 - how many changed paths are outside the work order's scope, as a count;
 - what happened to earlier changes under the same rules, and which checks were flaky there.
 
@@ -91,13 +107,21 @@ To run without it:
 oafactory run work-order.yaml --no-context
 ```
 
+The agents are then told nothing, and the graph still notes the rules the change matched.
+
+## Whether the background helps
+
+Nobody knows yet. Because each run records whether it was given background, `oafactory graph` ends with a comparison: for runs with and without it, how many changes were escalated or reverted, and how often people agreed with would-merge decisions. `oafactory graph --json` has the same numbers under `context_effect`.
+
+This is a comparison, not an experiment. Runs are not assigned to a side at random, so a difference may come from the kind of work that was run each way. To get a fairer picture, run a share of similar work orders with `--no-context`.
+
 <Warning>
 This background changes what the Reviewer sees, and a review is evidence. It is built only from the base-branch config and the Ledger, never from the Runner, but its effect on review quality has not been measured. See [Status and limits](/reference/status).
 </Warning>
 
 ## Limits
 
-- A receipt records only the files that set the tier, so `touched` links cover those rules and not every rule a change matched.
-- `missed` is worked out against the current config. A receipt written under an older config may show evidence as missed that was not required then.
+- For a change that was gated before this version, or by something other than `oafactory run` or `oafactory gate`, no rules were noted. Its `touched` links cover only the rules that set its tier.
+- When a change was escalated for leaving its scope or because the config could not be loaded, the Gate's reason does not list missing evidence. `missed` is then worked out against the current config.
 - Receipts are linked to the path rules of the current config. History under a pattern that has since been removed is not linked to any rule.
 - The graph describes the factory, not your code. It has no knowledge of imports, modules or which tests cover which files.

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FactoryConfig } from './config.js';
+import { classify } from './classify.js';
 import { requiredEvidence } from './evidence.js';
 import type { Ledger, OutcomeRecord, ReceiptRecord, RunRow, StandingRecord, Store, Stored } from './ledger.js';
-import type { EvidenceKind, Tier } from './types.js';
+import type { ChangedFile, EvidenceKind, Tier } from './types.js';
 
 /**
  * A knowledge graph over the factory's building blocks: the spec's terms
@@ -11,8 +12,10 @@ import type { EvidenceKind, Tier } from './types.js';
  * and what has happened (work orders, runs, receipts, outcomes, standing).
  *
  * The graph is a projection. The base-branch config and the append-only Ledger
- * remain the only sources of truth, and the graph can be thrown away and
- * rebuilt from them at any time. Nothing in it is an input to the Gate: spec
+ * remain the sources of truth, and the graph is rebuilt from them whenever they
+ * change. Two things the Ledger does not hold are noted as a run happens and
+ * kept beside it (see Observations): every path rule a change's files matched,
+ * and whether an agent was given context. Nothing here is an input to the Gate: spec
  * section 4 says the Gate MUST compute the tier "with this procedure and no
  * other input".
  *
@@ -66,8 +69,8 @@ export const ONTOLOGY: { classes: Record<NodeType, ClassDef>; relations: Record<
     about: { domain: 'Receipt', range: 'Change', description: 'The receipt decides this change.' },
     classified: { domain: 'Receipt', range: 'Tier', description: 'The Gate classified the change at this tier.' },
     met: { domain: 'Receipt', range: 'EvidenceKind', description: 'This evidence was collected and met.' },
-    missed: { domain: 'Receipt', range: 'EvidenceKind', description: 'The tier requires this evidence under the current config, and it was not met.' },
-    touched: { domain: 'Receipt', range: 'PathRule', description: 'A file that set the change\'s tier matched this rule.' },
+    missed: { domain: 'Receipt', range: 'EvidenceKind', description: 'The Gate named this evidence as required and missing.' },
+    touched: { domain: 'Receipt', range: 'PathRule', description: 'A file of the change matched this rule.' },
     resolves: { domain: 'Outcome', range: 'Receipt', description: 'The outcome of the decision the receipt records.' },
     flaky: { domain: 'Outcome', range: 'Check', description: 'The check passed only after a failure.' },
     changed: { domain: 'StandingEvent', range: 'Tier', description: 'The tier whose standing was granted or removed.' },
@@ -177,6 +180,41 @@ export function ruleForBecause(line: string, config: FactoryConfig): string | un
   return (best as { ruleId: string } | undefined)?.ruleId;
 }
 
+/**
+ * Every path rule the files of a change fall under, by asking the classifier
+ * about one file at a time. `classify` reports only the files that set the
+ * tier, so asking about the whole change at once would miss the rest.
+ */
+export function rulesForFiles(config: FactoryConfig, files: readonly ChangedFile[]): string[] {
+  const rules = new Set<string>();
+  for (const f of files) {
+    for (const line of classify(config, [f]).because) {
+      const ruleId = ruleForBecause(line, config);
+      if (ruleId) rules.add(ruleId);
+    }
+  }
+  return [...rules].sort();
+}
+
+/**
+ * The evidence a receipt's decision names as missing, or undefined when the
+ * reason does not say. Like `ruleForBecause`, this reads only the end of the
+ * text, which the Gate wrote: a reason can quote a file name earlier on.
+ */
+export function missedFromReason(reason: string): EvidenceKind[] | undefined {
+  // Only the Gate's own "Tier N ..." reasons say anything about the bar. A scope or config escalation does not.
+  if (!/^Tier \d /.test(reason)) return undefined;
+  if (/^Tier \d bar met[; ]/.test(reason) || / Evidence bar met: [a-z_]+(?:, [a-z_]+)*\.$/.test(reason)) return [];
+  const m = /[; ] ?[Mm]issing evidence: ([a-z_]+(?:, [a-z_]+)*)\.$/.exec(reason);
+  if (!m) return undefined;
+  return m[1]!.split(', ').filter((k): k is EvidenceKind => (EVIDENCE_KINDS as string[]).includes(k));
+}
+
+/** A path rule matched by a file of a change, noted when the change's files were listed. */
+export interface ObservedRule { change: number; head_sha: string; rule: string }
+/** A run whose Runner or Reviewer was given context from the graph. */
+export interface ObservedContext { run_id: string; role: 'runner' | 'reviewer' }
+
 export interface GraphInput {
   repo: string;
   config: FactoryConfig;
@@ -184,6 +222,8 @@ export interface GraphInput {
   outcomes: Array<Stored<OutcomeRecord>>;
   standings: Array<Stored<StandingRecord>>;
   runs: RunRow[];
+  observedRules?: ObservedRule[];
+  observedContext?: ObservedContext[];
 }
 
 /** Build the graph. Pure: the same input always gives the same graph. */
@@ -227,6 +267,7 @@ export function buildGraph(input: GraphInput): Graph {
     const wo = run.work_order;
     g.addNode('WorkOrder', nodeId.workOrder(wo.id), wo.id, { requested_by: wo.requested_by, scope: wo.scope.paths, issue: wo.source?.issue ?? null });
     g.addNode('Run', nodeId.run(run.id), run.id, {
+      context: (input.observedContext ?? []).filter((c) => c.run_id === run.id).map((c) => c.role).sort(),
       attempt: run.attempt, state: run.state, runner: run.runner, runner_model: run.runner_model, reviewer: run.reviewer, reviewer_model: run.reviewer_model,
       budget_usd: run.budget_usd, started_at: run.started_at, ended_at: run.ended_at,
     });
@@ -254,11 +295,17 @@ export function buildGraph(input: GraphInput): Graph {
     for (const e of p.evidence) if (e.met && EVIDENCE_KINDS.includes(e.kind)) { met.add(e.kind); g.addEdge(rid, 'met', nodeId.evidence(e.kind)); }
     // An abandoned run never reached the Gate, so no bar applied to it.
     if (p.decision.value !== 'abandon') {
-      for (const k of requiredEvidence(p.tier.value, config)) if (!met.has(k)) g.addEdge(rid, 'missed', nodeId.evidence(k));
-      for (const line of p.tier.because) {
-        const ruleId = ruleForBecause(line, config);
-        if (ruleId && g.node(ruleId)) g.addEdge(rid, 'touched', ruleId);
-      }
+      // What the Gate said was missing, under the config it read then. Only when the reason
+      // does not say (an out-of-scope or config escalation) fall back to today's bar.
+      const missed = missedFromReason(p.decision.reason) ?? requiredEvidence(p.tier.value, config).filter((k) => !met.has(k));
+      for (const k of missed) g.addEdge(rid, 'missed', nodeId.evidence(k));
+      // The receipt names the rules that set the tier; the observations add every other rule the files matched.
+      const head = r.record.statement.subject[0]?.digest.gitCommit;
+      const rules = [
+        ...p.tier.because.map((line) => ruleForBecause(line, config)),
+        ...(input.observedRules ?? []).filter((o) => o.change === p.change.number && o.head_sha === head).map((o) => o.rule),
+      ];
+      for (const ruleId of rules) if (ruleId && g.node(ruleId)) g.addEdge(rid, 'touched', ruleId);
     }
   }
 
@@ -340,6 +387,55 @@ export function historyOf(g: Graph, receipts: GraphNode[]): History {
 }
 
 export const ruleHistory = (g: Graph, ruleId: string): History => historyOf(g, g.in(ruleId, 'touched'));
+
+/**
+ * Receipts split by whether the run's agents were given context, so the two
+ * can be compared. A comparison, not an experiment: nothing assigns runs to a
+ * side at random, so a difference may have other causes.
+ */
+export function contextEffect(g: Graph): { with_context: History; without_context: History } {
+  const gated = g.ofType('Receipt').filter((r) => r.props.decision !== 'abandon' && g.out(r.id, 'issued_for').length > 0);
+  const had = (r: GraphNode) => g.out(r.id, 'issued_for').some((run) => ((run.props.context as string[] | undefined) ?? []).length > 0);
+  return { with_context: historyOf(g, gated.filter(had)), without_context: historyOf(g, gated.filter((r) => !had(r))) };
+}
+
+/** The graph in a screenful: what is in it, where work went wrong, and what each check blocks. */
+export function summarizeGraph(g: Graph): string {
+  const byType = new Map<string, number>();
+  for (const n of g.nodes.values()) byType.set(n.type, (byType.get(n.type) ?? 0) + 1);
+  const lines = [
+    `${g.repo}  ${g.nodes.size} nodes, ${g.edges.length} links (${g.edges.filter((e) => e.inferred).length} inferred)`,
+    [...byType].map(([t, n]) => `${t} ${n}`).join('   '),
+    '',
+    'Path rules, with what happened to changes that matched them',
+  ];
+  for (const r of g.ofType('PathRule')) {
+    const h = ruleHistory(g, r.id);
+    const wrong = g.out(r.id, 'went_wrong_in').length;
+    lines.push(`  ${r.label.padEnd(24)} tier ${r.props.tier}  ${String(r.props.kind).padEnd(11)} ${h.receipts} changes, ${h.escalated} escalated, ${h.reverted} reverted${wrong ? `  went wrong ${wrong}x` : ''}`);
+  }
+  lines.push('', 'Checks, and the tiers each one blocks when it fails');
+  for (const c of g.ofType('Check')) lines.push(`  ${c.label.padEnd(24)} ${g.out(c.id, 'gates').map((t) => t.label).join(', ')}`);
+  const effect = contextEffect(g);
+  const side = (name: string, h: History) => {
+    const judged = h.agreed + h.disagreed;
+    return `  ${name.padEnd(24)} ${h.receipts} changes, ${h.escalated} escalated, ${h.reverted} reverted, people agreed with ${h.agreed} of ${judged} would-merge decisions`;
+  };
+  lines.push('', 'Runs whose agents were given context from this graph, against runs that were not', side('with context', effect.with_context), side('without context', effect.without_context),
+    '  A comparison, not an experiment: runs are not assigned to a side at random.');
+  return lines.join('\n');
+}
+
+/** One node, its properties, and every link in and out of it. Returns undefined for an unknown id. */
+export function describeNode(g: Graph, nodeIdText: string): string | undefined {
+  const node = g.node(nodeIdText);
+  if (!node) return undefined;
+  const lines = [`${node.id}  (${node.type})  ${node.label}`, `  ${ONTOLOGY.classes[node.type].description}`];
+  for (const [k, v] of Object.entries(node.props)) lines.push(`  ${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
+  for (const e of g.edges.filter((x) => x.from === node.id)) lines.push(`  -${e.rel}-> ${e.to}${e.inferred ? '  (inferred)' : ''}`);
+  for (const e of g.edges.filter((x) => x.to === node.id)) lines.push(`  <-${e.rel}- ${e.from}${e.inferred ? '  (inferred)' : ''}`);
+  return lines.join('\n');
+}
 export const repoHistory = (g: Graph): History => historyOf(g, g.ofType('Receipt'));
 
 /**
@@ -379,7 +475,32 @@ export class GraphStore {
         PRIMARY KEY (repo, src, rel, dst));
       CREATE INDEX IF NOT EXISTS graph_edges_dst ON graph_edges (repo, dst, rel);
       CREATE TABLE IF NOT EXISTS graph_meta (repo TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, built_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS graph_observed_rules (repo TEXT NOT NULL, change INTEGER NOT NULL, head_sha TEXT NOT NULL, rule TEXT NOT NULL,
+        PRIMARY KEY (repo, change, head_sha, rule));
+      CREATE TABLE IF NOT EXISTS graph_observed_context (repo TEXT NOT NULL, run_id TEXT NOT NULL, role TEXT NOT NULL,
+        PRIMARY KEY (repo, run_id, role));
     `);
+  }
+
+  // --- Observations: facts noted as a run happens, which the Ledger does not hold. Unlike the
+  // graph tables, these are not rebuilt from anything, so `save` leaves them alone. ---
+
+  /** Note every path rule the files of a change matched. Rule ids come from the config; no file name is stored. */
+  observeRules(repo: string, change: number, headSha: string, rules: readonly string[]): void {
+    const stmt = this.db.prepare('INSERT OR IGNORE INTO graph_observed_rules (repo, change, head_sha, rule) VALUES (?, ?, ?, ?)');
+    for (const rule of rules) stmt.run(repo, change, headSha, rule);
+  }
+  /** Note that a run's Runner or Reviewer was given context. */
+  observeContext(repo: string, runId: string, role: ObservedContext['role']): void {
+    this.db.prepare('INSERT OR IGNORE INTO graph_observed_context (repo, run_id, role) VALUES (?, ?, ?)').run(repo, runId, role);
+  }
+  observedRules(repo: string): ObservedRule[] {
+    return this.db.prepare('SELECT change, head_sha, rule FROM graph_observed_rules WHERE repo = ? ORDER BY change, head_sha, rule').all(repo)
+      .map((r) => { const row = r as Record<string, unknown>; return { change: Number(row.change), head_sha: String(row.head_sha), rule: String(row.rule) }; });
+  }
+  observedContext(repo: string): ObservedContext[] {
+    return this.db.prepare('SELECT run_id, role FROM graph_observed_context WHERE repo = ? ORDER BY run_id, role').all(repo)
+      .map((r) => { const row = r as Record<string, unknown>; return { run_id: String(row.run_id), role: row.role as ObservedContext['role'] }; });
   }
 
   fingerprint(repo: string): string | undefined {
@@ -419,6 +540,19 @@ export class GraphStore {
   }
 }
 
+function graphInput(deps: SyncDeps, graphs: GraphStore): GraphInput {
+  const { ledger, store, repo, config } = deps;
+  return {
+    repo, config, receipts: ledger.receipts(repo), outcomes: ledger.outcomes(repo), standings: ledger.standings(repo), runs: store.runs(repo),
+    observedRules: graphs.observedRules(repo), observedContext: graphs.observedContext(repo),
+  };
+}
+
+/** The graph as of now, built in memory and not stored. For callers that only read. */
+export function currentGraph(deps: SyncDeps): Graph {
+  return buildGraph(graphInput(deps, new GraphStore(deps.db)));
+}
+
 export interface SyncDeps { db: DatabaseSync; ledger: Ledger; store: Store; repo: string; config: FactoryConfig; now?: () => Date }
 
 /**
@@ -426,12 +560,13 @@ export interface SyncDeps { db: DatabaseSync; ledger: Ledger; store: Store; repo
  * it. The graph is rebuilt only when something it is built from has changed.
  */
 export function syncGraph(deps: SyncDeps): { graph: Graph; rebuilt: boolean } {
-  const { ledger, store, repo, config } = deps;
-  const input: GraphInput = { repo, config, receipts: ledger.receipts(repo), outcomes: ledger.outcomes(repo), standings: ledger.standings(repo), runs: store.runs(repo) };
-  const fingerprint = createHash('sha256').update(JSON.stringify([
-    ONTOLOGY_VERSION, config, input.receipts.map((r) => r.seq), input.outcomes.map((r) => r.seq), input.standings.map((r) => r.seq), input.runs,
-  ])).digest('hex');
+  const { repo, config } = deps;
   const graphs = new GraphStore(deps.db);
+  const input = graphInput(deps, graphs);
+  const fingerprint = createHash('sha256').update(JSON.stringify([
+    ONTOLOGY_VERSION, 2, config, input.receipts.map((r) => r.seq), input.outcomes.map((r) => r.seq), input.standings.map((r) => r.seq), input.runs,
+    input.observedRules, input.observedContext,
+  ])).digest('hex');
   if (graphs.fingerprint(repo) === fingerprint) {
     const stored = graphs.load(repo);
     if (stored) return { graph: stored, rebuilt: false };

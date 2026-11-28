@@ -143,7 +143,7 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
     try {
       return make(deps.context);
     } catch (e) {
-      log(`warning: no factory context for the ${who} (${(e as Error).message})`);
+      log(who === 'graph' ? `warning: the knowledge graph could not note this change (${(e as Error).message})` : `warning: no factory context for the ${who} (${(e as Error).message})`);
       return '';
     }
   };
@@ -173,7 +173,7 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
       const baseSha = await transport.checkout(work, baseRef);
       store.updateRun(id, { state: 'running', base_sha: baseSha, started_at: now().toISOString() });
       const key = gateway.issueKey(id, budget.usd_per_run);
-      const runnerContext = background('Runner', (c) => c.runner(config, wo));
+      const runnerContext = background('Runner', (c) => c.runner(config, wo, id));
       const task = [feedback ? `${wo.intent}\n\nA previous attempt was not accepted:\n${feedback}` : wo.intent, ...(runnerContext ? [runnerContext] : [])].join('\n\n');
       if (runnerContext) log(`run ${id}: the Runner's task carries factory context from the knowledge graph`);
       log(`run ${id}: ${config.roles.runner.use} on ${runner.resolved}, budget $${budget.usd_per_run} / ${budget.minutes_per_run} min`);
@@ -217,7 +217,8 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
         await useBaseInstructions(work, baseDir);
         await writeFile(join(work, '.oafactory-review.diff'), pub.diff);
         const files = deps.context ? await host.listFiles(number) : [];
-        const reviewerContext = background('Reviewer', (c) => c.reviewer(config, wo, files));
+        background('graph', (c) => { c.observe?.(config, { number, headSha: pub.headSha }, files); return ''; });
+        const reviewerContext = background('Reviewer', (c) => c.reviewer(config, wo, files, id));
         const verdict = await reviewer({ intent: wo.intent, diff: pub.diff, baseInstructions, runId: id, checkout: work, ...(reviewerContext ? { context: reviewerContext } : {}) });
         store.putReview({
           repo: host.repo, change: number, head_sha: pub.headSha, verdict: verdict.verdict, comments: verdict.comments,

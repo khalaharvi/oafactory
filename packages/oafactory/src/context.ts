@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { classify } from './classify.js';
 import type { FactoryConfig } from './config.js';
-import { EVIDENCE_KINDS, historyOf, nodeId, repoHistory, ruleForBecause, ruleHistory, syncGraph, type Graph, type GraphNode, type History } from './graph.js';
+import { EVIDENCE_KINDS, GraphStore, historyOf, nodeId, repoHistory, ruleForBecause, ruleHistory, rulesForFiles, syncGraph, type Graph, type GraphNode, type History } from './graph.js';
 import type { Ledger, Store } from './ledger.js';
 import { normalizePath } from './paths.js';
 import type { ChangedFile, Tier, WorkOrder } from './types.js';
@@ -107,13 +107,17 @@ export function runnerContext(g: Graph, wo: Pick<WorkOrder, 'scope'>): string {
 export function reviewerContext(g: Graph, config: FactoryConfig, wo: Pick<WorkOrder, 'scope'>, files: readonly ChangedFile[]): string {
   // Advisory only. The Gate classifies again for itself, from the host, when it decides.
   const cls = classify(config, files, wo.scope.paths);
-  const rules = [...new Set(cls.because.map((line) => ruleForBecause(line, config)).filter((r): r is string => !!r))]
-    .map((ruleId) => g.node(ruleId)).filter((n): n is GraphNode => !!n);
+  const nodes = (ids: Array<string | undefined>) => [...new Set(ids)].map((ruleId) => (ruleId ? g.node(ruleId) : undefined)).filter((n): n is GraphNode => !!n);
+  const setTier = nodes(cls.because.map((line) => ruleForBecause(line, config)));
+  // Every rule the files fall under, not only the ones that set the tier: the history below covers them all.
+  const rules = nodes([...setTier.map((n) => n.id), ...rulesForFiles(config, files)]);
+  const others = rules.filter((r) => !setTier.includes(r));
   const lines = [
     ...HEADER,
     '',
     `This change is tier ${cls.tier}: ${plural(cls.files, 'file')}, ${plural(cls.lines, 'changed line')}.`,
-    rules.length ? `Rules that set the tier: ${rules.slice(0, MAX_RULES).map(ruleText).join('; ')}.` : 'The size limits set the tier.',
+    setTier.length ? `Rules that set the tier: ${setTier.slice(0, MAX_RULES).map(ruleText).join('; ')}.` : 'The size limits set the tier.',
+    ...(others.length ? [`Other rules these files fall under: ${others.slice(0, MAX_RULES).map(ruleText).join('; ')}.`] : []),
     bar(g, cls.tier),
     'A review is one piece of evidence among several; it is never enough on its own.',
   ];
@@ -139,17 +143,38 @@ export function reviewerContext(g: Graph, config: FactoryConfig, wo: Pick<WorkOr
   return lines.join('\n');
 }
 
-/** Where the Harness gets its background from. */
+/** Where the Harness gets its background from, and where it reports what it saw. */
 export interface ContextSource {
-  runner(config: FactoryConfig, wo: WorkOrder): string;
-  reviewer(config: FactoryConfig, wo: WorkOrder, files: readonly ChangedFile[]): string;
+  /** Background for the Runner, or '' for none. */
+  runner(config: FactoryConfig, wo: WorkOrder, runId: string): string;
+  /** Background for the Reviewer, or '' for none. */
+  reviewer(config: FactoryConfig, wo: WorkOrder, files: readonly ChangedFile[], runId: string): string;
+  /** Told the files of each change the Harness opens, whether or not any background is given. */
+  observe?(config: FactoryConfig, change: { number: number; headSha: string }, files: readonly ChangedFile[]): void;
 }
 
-/** A context source backed by the stored graph, brought up to date on each call. */
-export function graphContext(deps: { db: DatabaseSync; ledger: Ledger; store: Store; repo: string; now?: () => Date }): ContextSource {
+export interface GraphContextDeps {
+  db: DatabaseSync; ledger: Ledger; store: Store; repo: string; now?: () => Date;
+  /** Give the agents background. Default true. When false the graph still learns from each run, and the agents are told nothing. */
+  tell?: boolean;
+}
+
+/**
+ * A context source backed by the stored graph, brought up to date on each call.
+ * It also keeps the graph's observations: the path rules each change matched,
+ * and which runs were given background, so the two kinds of run can be compared.
+ */
+export function graphContext(deps: GraphContextDeps): ContextSource {
   const graph = (config: FactoryConfig) => syncGraph({ ...deps, config }).graph;
+  const graphs = new GraphStore(deps.db);
+  const tell = deps.tell !== false;
+  const told = (text: string, runId: string, role: 'runner' | 'reviewer') => {
+    if (text) graphs.observeContext(deps.repo, runId, role);
+    return text;
+  };
   return {
-    runner: (config, wo) => runnerContext(graph(config), wo),
-    reviewer: (config, wo, files) => reviewerContext(graph(config), config, wo, files),
+    runner: (config, wo, runId) => (tell ? told(runnerContext(graph(config), wo), runId, 'runner') : ''),
+    reviewer: (config, wo, files, runId) => (tell ? told(reviewerContext(graph(config), config, wo, files), runId, 'reviewer') : ''),
+    observe: (config, change, files) => graphs.observeRules(deps.repo, change.number, change.headSha, rulesForFiles(config, files)),
   };
 }

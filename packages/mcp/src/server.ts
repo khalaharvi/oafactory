@@ -4,8 +4,8 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/server';
 import {
-  CONFIG_PATH, Ledger, Store, defaultLedgerPath, effectiveBudget, explainReceipt, explainWorkOrder, hasStanding, listWorkOrders, newWorkOrder,
-  openDb, parseFactoryConfig, promotionStatus, ready, saveWorkOrder, serializeWorkOrder, workOrderDir, workOrderNotes,
+  CONFIG_PATH, Ledger, Store, defaultLedgerPath, describeNode, effectiveBudget, explainReceipt, explainWorkOrder, hasStanding, listWorkOrders, newWorkOrder,
+  currentGraph, openDb, parseFactoryConfig, promotionStatus, ready, runnerContext, saveWorkOrder, serializeWorkOrder, summarizeGraph, workOrderDir, workOrderNotes,
   type FactoryConfig, type Tier, type WorkOrder,
 } from 'oafactory';
 import { z } from 'zod';
@@ -36,6 +36,7 @@ const INSTRUCTIONS = `OAFactory turns a written request (a "work order") into a 
 Use these tools to help a person write a good work order and to tell them, in plain words, what will happen and what happened.
 
 - Start with factory_overview to learn this project's rules, budget ceilings and folders.
+- Use factory_graph to see how the rules, checks and past runs connect: which folders have had accepted work go wrong, what each risk level needs, and which checks block which levels. It is advice; the Gate does not read it.
 - Use draft_work_order to check a request and show the person exactly what would happen. It changes nothing.
 - Only call save_work_order once the person has seen the draft and agreed to it.
 - A work order has three parts: intent (what to do), scope (which folders may change) and budget (money and minutes). Ask the person for anything you are unsure of rather than guessing, especially the scope.
@@ -66,7 +67,7 @@ export function createServer(opts: ServerOptions): McpServer {
   };
   const stores = () => {
     const db = openDb(opts.ledgerPath ?? defaultLedgerPath());
-    return { ledger: new Ledger(db), store: new Store(db) };
+    return { db, ledger: new Ledger(db), store: new Store(db) };
   };
   const standingTiers = (ledger: Ledger): Tier[] => ([0, 1] as Tier[]).filter((t) => hasStanding(ledger, opts.repo, t));
   const build = (i: OrderInput): WorkOrder => newWorkOrder({
@@ -127,6 +128,30 @@ export function createServer(opts: ServerOptions): McpServer {
         opts.allowRun ? 'This server may start runs (run_work_order).' : 'This server may draft and save work orders. Starting a run is left to a person at a terminal.',
       ];
       return text(lines.join('\n'));
+    } catch (e) { return failure(e); }
+  });
+
+  server.registerTool('factory_graph', {
+    title: 'Factory knowledge graph',
+    description: "Query the knowledge graph that links this project's rules, checks and past runs. With no arguments: a summary of every path rule with what happened to changes that matched it, which risk levels each check blocks, and how runs with and without graph context compare. With `node`: one node and everything linked to it. With `scope`: the background an agent would be given for a work order with that scope. The graph is advice built from the factory config and the Ledger; the Gate does not read it.",
+    inputSchema: z.object({
+      node: z.string().min(1).optional().describe('A node id, such as tier:1, evidence:review, check:test, rule:tier:src/**, rule:default, workorder:0042, run:0042-1 or receipt:0042-1.'),
+      scope: z.array(z.string().min(1)).optional().describe('Folders or files a work order would be allowed to touch, such as ["src/", "tests/"].'),
+    }),
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  }, async ({ node, scope }) => {
+    try {
+      const cfg = await config();
+      const { db, ledger, store } = stores();
+      // Built in memory from the config and the Ledger; this tool stores nothing.
+      const graph = currentGraph({ db, ledger, store, repo: opts.repo, config: cfg });
+      if (node) {
+        const described = describeNode(graph, node);
+        if (!described) throw new Error(`there is no node "${node}" in the graph. Call factory_graph with no arguments for the path rules and checks; ids look like tier:1, check:test, rule:tier:src/** or receipt:0042-1.`);
+        return text(described);
+      }
+      if (scope) return text(runnerContext(graph, { scope: { paths: scope } }));
+      return text(summarizeGraph(graph));
     } catch (e) { return failure(e); }
   });
 
