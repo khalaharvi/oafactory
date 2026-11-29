@@ -1,4 +1,6 @@
 // The dashboard page. Plain HTML, CSS and JavaScript with no build step and no dependencies.
+// It follows the docs site's visual system (apps/web/app/globals.css): the same palette,
+// type families, tables, command blocks and receipt paper.
 // Receipts carry text an agent wrote (titles, reasons), so the script only ever sets
 // textContent and never parses data as HTML.
 
@@ -7,93 +9,207 @@ export const DASHBOARD_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>OAFactory dashboard</title>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header>
-  <div>
-    <h1>OAFactory</h1>
-    <p class="sub">Read-only view of your Ledger. Every decision is made with the CLI.</p>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="wrap">
+    <p class="brand">
+      <svg class="mark" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+        <path class="mark-body" d="M3 21V10l6 4V10l6 4V4h6v17Z"/>
+        <path class="mark-teeth" d="M8 21v-3M13 21v-3M18 21v-3"/>
+      </svg>
+      OAFactory <span class="badge">dashboard</span>
+    </p>
+    <div class="status" role="status" aria-live="polite">
+      <span id="updated" class="muted">Reading the Ledger…</span>
+      <button id="refresh" class="btn" type="button">Refresh</button>
+    </div>
   </div>
-  <div class="status"><span id="updated">Loading…</span> <button id="refresh" type="button">Refresh</button></div>
 </header>
-<main>
-  <section aria-labelledby="h-totals"><h2 id="h-totals">All repositories</h2><div id="totals" class="tiles"></div></section>
-  <section aria-labelledby="h-repos"><h2 id="h-repos">Repositories</h2><div id="repos" class="cards"></div></section>
-  <section aria-labelledby="h-active"><h2 id="h-active">Runs in progress</h2><div id="active"></div></section>
+<main id="main" class="wrap">
+  <div class="intro">
+    <h1>The factory at a glance</h1>
+    <p class="lede">What has run, what it cost, and what still needs a person. This page only reads your Ledger; every decision is made with the CLI.</p>
+  </div>
+  <div id="problem" class="problem" role="alert" hidden></div>
+
+  <section aria-labelledby="h-totals">
+    <h2 id="h-totals">Across all repositories</h2>
+    <dl id="totals" class="figures"></dl>
+  </section>
+
+  <section aria-labelledby="h-repos">
+    <h2 id="h-repos">Repositories</h2>
+    <div id="repos" class="repos"></div>
+  </section>
+
+  <section aria-labelledby="h-active">
+    <h2 id="h-active">Runs in progress</h2>
+    <div id="active"></div>
+  </section>
+
   <section aria-labelledby="h-receipts">
     <h2 id="h-receipts">Receipts</h2>
+    <p class="section-lede">Newest first. Select one to read it in plain words.</p>
     <div class="filters">
       <label>Repository <select id="f-repo"><option value="">All</option></select></label>
-      <label>Decision <select id="f-decision"><option value="">All</option><option>merge</option><option>would_merge</option><option>escalate</option><option>abandon</option></select></label>
-      <label>Search <input id="f-text" type="search" placeholder="id, work order, reason"></label>
+      <label>Decision <select id="f-decision"><option value="">All</option><option value="merge">Merged by the factory</option><option value="would_merge">Would merge</option><option value="escalate">Sent to a person</option><option value="abandon">Abandoned</option></select></label>
+      <label class="grow">Search <input id="f-text" type="search" placeholder="Receipt, work order or reason" autocomplete="off"></label>
     </div>
-    <div class="split">
+    <div id="split" class="split">
       <div id="receipts" class="table-wrap"></div>
-      <aside id="detail" class="detail" hidden></aside>
+      <aside id="detail" class="detail" aria-label="Receipt" hidden></aside>
     </div>
   </section>
 </main>
+<footer class="site-footer">
+  <div class="wrap"><p class="muted">Served from this machine on 127.0.0.1. Refreshes every 15 seconds while the page is open.</p></div>
+</footer>
 <script src="/app.js"></script>
 </body>
 </html>
 `;
 
 export const DASHBOARD_CSS = `:root {
-  --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #66665f; --line: #e3e2dc;
-  --accent: #2f5bd3; --ok: #1f7a4d; --warn: #9a6200; --bad: #b3261e; --chip: #eef0f6;
-  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --bg: #faf7f2; --bg-2: #f2ede4; --paper: #fffdf8; --ink: #1c1917; --muted: #655c51; --line: #e2d9cb;
+  --accent: #a84a08; --accent-ink: #fffdf8; --ok: #2d6a3a; --warn: #8a6100; --stop: #a3332a; --code-bg: #1f1b18; --code-ink: #f1eadf;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #151514; --panel: #1f1f1d; --text: #ecebe6; --muted: #a3a29b; --line: #34332f;
-    --accent: #8aa7ff; --ok: #5cc28f; --warn: #e0a84a; --bad: #ff8a80; --chip: #2a2c35; }
+  :root { --bg: #151210; --bg-2: #1c1815; --paper: #211d19; --ink: #f1eadf; --muted: #a99f92; --line: #352e27;
+    --accent: #f0a45c; --accent-ink: #1c1206; --ok: #7cc48a; --warn: #e0b659; --stop: #ef8a80; --code-bg: #0e0c0b; --code-ink: #f1eadf;
+    color-scheme: dark; }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); overflow-wrap: anywhere; }
-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap;
-  padding: 20px 24px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
-h1 { margin: 0; font-size: 22px; }
-h2 { font-size: 16px; margin: 28px 0 10px; }
-h3 { font-size: 15px; margin: 0 0 8px; }
-.sub, .muted { color: var(--muted); margin: 2px 0 0; }
-main { padding: 0 24px 40px; max-width: 1400px; margin: 0 auto; }
-button, select, input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
-button { cursor: pointer; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
-.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.tile .k { color: var(--muted); font-size: 13px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 12px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; }
-.chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; margin-right: 4px; }
-.chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-th { color: var(--muted); font-weight: 500; font-size: 13px; }
-td.wrap { white-space: normal; min-width: 220px; }
-.table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
-tbody tr.click { cursor: pointer; }
-tbody tr.click:hover, tbody tr.sel { background: var(--chip); }
-.filters { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
-.filters label { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
-.split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.split.open { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
-.detail { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; align-self: start; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
-pre { white-space: pre-wrap; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0; }
-code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--chip); padding: 1px 6px; border-radius: 4px; }
-.detail-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-.cmds { margin: 10px 0 0; padding: 0; list-style: none; }
-.cmds li { margin: 4px 0; color: var(--muted); font-size: 13px; }
-a { color: var(--accent); }
-.empty { color: var(--muted); padding: 12px; }
-@media (max-width: 900px) { .split.open { grid-template-columns: minmax(0, 1fr); } .detail { position: static; max-height: none; } }
-@media (max-width: 480px) { header, main { padding-left: 16px; padding-right: 16px; } .filters label { flex: 1 1 100%; } .filters select, .filters input { flex: 1; min-width: 0; } }
+html { -webkit-text-size-adjust: 100%; scrollbar-color: var(--line) transparent; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); }
+::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); color: var(--ink); }
+a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+h1, h2, h3 { line-height: 1.15; margin: 0; text-wrap: balance; }
+h1, h2 { font-family: var(--serif); font-weight: 600; letter-spacing: -0.015em; }
+p { margin: 0; }
+code { font-family: var(--mono); font-size: 0.9em; }
+.wrap { width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 20px; }
+.muted { color: var(--muted); }
+.skip { position: absolute; left: -9999px; }
+.skip:focus { left: 12px; top: 12px; background: var(--paper); padding: 8px 12px; z-index: 20; }
+
+/* header and footer, as on the docs site */
+.site-header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.site-header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; min-height: 58px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
+.brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: -0.01em; }
+.mark path { fill: none; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.mark-body { stroke: currentColor; }
+.mark-teeth { stroke: var(--accent); }
+.badge { font: 500 0.68rem/1 var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px; margin-left: 4px; }
+.status { display: flex; align-items: center; gap: 12px; font-size: 0.88rem; }
+.btn { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; font: 600 0.9rem/1 var(--sans); color: var(--ink); background: var(--paper); cursor: pointer; }
+.btn:hover { border-color: var(--accent); }
+.btn:active { transform: translateY(1px); }
+.btn[aria-busy="true"] { color: var(--muted); cursor: progress; }
+.site-footer { border-top: 1px solid var(--line); padding: 28px 0 40px; font-size: 0.88rem; margin-top: 72px; }
+
+/* page */
+.intro { padding: 48px 0 8px; }
+.intro h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); }
+.lede { font-size: 1.1rem; color: var(--muted); margin-top: 0.8rem; max-width: 44rem; }
+section { margin-top: 56px; }
+section > h2 { font-size: 1.55rem; padding-top: 1.4rem; border-top: 1px solid var(--line); }
+.section-lede { color: var(--muted); margin-top: 0.5rem; }
+section > h2 + * { margin-top: 1.1rem; }
+section > .section-lede + * { margin-top: 1.1rem; }
+.problem { margin-top: 24px; overflow-wrap: anywhere; border: 1px solid color-mix(in srgb, var(--stop) 55%, var(--line)); background: color-mix(in srgb, var(--stop) 8%, var(--paper)); color: var(--ink); border-radius: 10px; padding: 12px 16px; }
+.empty { color: var(--muted); padding: 18px 16px; }
+
+/* figures: one strip, hairline-divided, numbers in tabular figures */
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); margin: 1.1rem 0 0; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); overflow: hidden; }
+.figures div { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; padding: 16px 18px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 -1px -1px 0; }
+.figures dt { font-size: 0.82rem; color: var(--muted); }
+.figures dd { margin: 0; font: 600 1.5rem/1.2 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.figures dd.na { color: var(--muted); font-weight: 500; }
+
+/* repositories */
+.repos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 14px; }
+.repo { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 20px; min-width: 0; }
+.repo h3 { font: 600 1.05rem/1.3 var(--mono); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.repo .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 16px; }
+.repo .note { font-size: 0.88rem; color: var(--muted); margin-top: 12px; }
+
+/* status labels: dot and word, colour carries meaning, never colour alone */
+.tag { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; line-height: 1.4; padding: 2px 9px 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink); white-space: nowrap; }
+.tag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+.tag.ok::before { background: var(--ok); }
+.tag.warn::before { background: var(--warn); }
+.tag.stop::before { background: var(--stop); }
+.tag.ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+.tag.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.tag.stop { border-color: color-mix(in srgb, var(--stop) 45%, var(--line)); }
+
+/* tables, as in the docs */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+table { border-collapse: collapse; width: 100%; font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+th { background: var(--bg-2); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; }
+td.nowrap { white-space: nowrap; }
+td.reason { min-width: 18rem; white-space: normal; overflow-wrap: anywhere; color: var(--muted); }
+td.mono { font-family: var(--mono); font-size: 0.84rem; }
+.repo .table-wrap { background: transparent; }
+tbody tr.pick { cursor: pointer; }
+tbody tr.pick:hover td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+tbody tr.pick[aria-selected="true"] td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+tbody tr.pick[aria-selected="true"] td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+tbody tr.pick:focus-visible { outline-offset: -2px; }
+
+/* commands, as on the home page */
+.cmds { margin-top: 14px; background: var(--code-bg); color: var(--code-ink); border-radius: 10px; padding: 12px 16px; font: 0.84rem/1.75 var(--mono); overflow-x: auto; }
+.cmds div { white-space: nowrap; }
+.cmds .prompt { color: #f0a45c; margin-right: 8px; user-select: none; }
+.cmds .comment { color: #9b9085; }
+
+/* filters */
+.filters { display: flex; gap: 12px 16px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 14px; }
+.filters label { display: grid; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+.filters label.grow { flex: 1 1 16rem; }
+select, input { font: 0.92rem/1.2 var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; min-height: 36px; padding: 6px 10px; width: 100%; }
+select:hover, input:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+input::placeholder { color: var(--muted); }
+
+/* receipt detail, on the docs site's receipt paper */
+.split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.split.open { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+.detail { position: sticky; top: 74px; max-height: calc(100vh - 90px); overflow: auto; }
+.detail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.detail-head h3 { font: 600 0.95rem/1.3 var(--mono); }
+.paper { background: var(--paper); color: var(--ink); font: 0.8rem/1.6 var(--mono); padding: 20px 20px 32px; border: 1px solid var(--line); box-shadow: 0 18px 40px -24px rgba(40, 25, 5, 0.45);
+  --notch: radial-gradient(circle at 6px 100%, transparent 5px, #000 5.5px); -webkit-mask: var(--notch) 0 100% / 12px 100% repeat-x; mask: var(--notch) 0 100% / 12px 100% repeat-x; }
+.paper .tags { display: flex; gap: 6px; margin-bottom: 12px; font-family: var(--sans); }
+.paper pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; }
+
+@media (max-width: 960px) { .split.open { grid-template-columns: minmax(0, 1fr); } .detail { position: static; max-height: none; } }
+@media (max-width: 560px) {
+  .wrap { padding: 0 16px; }
+  .intro { padding-top: 32px; }
+  section { margin-top: 44px; }
+  .badge { display: none; }
+  .filters label { flex: 1 1 100%; }
+  .repo { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .btn:active { transform: none; } }
 `;
 
 export const DASHBOARD_JS = `'use strict';
 (function () {
-  var state = { data: null, selected: null };
+  var state = { data: null, selected: null, opened: false };
   var $ = function (id) { return document.getElementById(id); };
 
   // Build elements from text only: nothing from the Ledger is ever parsed as HTML.
@@ -109,16 +225,24 @@ export const DASHBOARD_JS = `'use strict';
     return node;
   }
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
-  function money(n) { return n == null ? 'n/a' : '$' + (n < 1 ? n.toFixed(3) : n.toFixed(2)); }
-  function pct(n) { return n == null ? 'n/a' : Math.round(n * 100) + '%'; }
-  function when(iso) { if (!iso) return ''; var d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(); }
-  var DECISION = { merge: ['merged by the factory', 'ok'], would_merge: ['would merge', 'ok'], escalate: ['to a person', 'warn'], abandon: ['abandoned', 'bad'] };
-  var OUTCOME = { held: 'ok', reverted: 'bad', failed: 'bad', closed: 'warn', merge_refused: 'warn' };
-  function chip(text, tone) { return el('span', { class: 'chip ' + (tone || ''), text: text }); }
+  function money(n) { return n == null ? null : '$' + (n !== 0 && n < 1 ? n.toFixed(3) : n.toFixed(2)); }
+  function pct(n) { return n == null ? null : Math.round(n * 100) + '%'; }
+  function when(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return isNaN(d) ? iso : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+  var DECISION = { merge: ['Merged by the factory', 'ok'], would_merge: ['Would merge', 'ok'], escalate: ['Sent to a person', 'warn'], abandon: ['Abandoned', 'stop'] };
+  var OUTCOME = { held: ['Held', 'ok'], reverted: ['Reverted', 'stop'], failed: ['Failed after merge', 'stop'], closed: ['Closed unmerged', ''], merge_refused: ['Merge refused', 'warn'] };
+  function tag(text, tone) { return el('span', { class: 'tag ' + (tone || ''), text: text }); }
+  function cmd(command, comment) {
+    return el('div', null, [el('span', { class: 'prompt', text: '$' }), command, comment ? el('span', { class: 'comment', text: '  # ' + comment }) : null]);
+  }
+  function th(text, cls) { return el('th', { scope: 'col', class: cls || '', text: text }); }
 
   // Only github.com links are built, and only from a repository name of the expected shape.
   function changeLink(r) {
-    if (r.change == null) return document.createTextNode('');
+    if (r.change == null) return el('span', { class: 'muted', text: 'none' });
     var label = '#' + r.change;
     if (r.host === 'github' && /^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$/.test(r.repo)) {
       var a = el('a', { text: label, target: '_blank', rel: 'noopener noreferrer' });
@@ -129,46 +253,56 @@ export const DASHBOARD_JS = `'use strict';
     return document.createTextNode(label);
   }
 
-  function tile(k, v) { return el('div', { class: 'tile' }, [el('div', { class: 'v', text: v }), el('div', { class: 'k', text: k })]); }
+  function figure(label, value) {
+    return el('div', null, [el('dt', { text: label }), el('dd', { class: value == null ? 'na' : '', text: value == null ? 'n/a' : value })]);
+  }
 
   function renderTotals(t) {
     clear($('totals')).append(
-      tile('work orders', String(t.work_orders)), tile('runs', String(t.runs)), tile('accepted and held', String(t.accepted)),
-      tile('first-attempt accept rate', pct(t.first_attempt_accept_rate)), tile('total spent', money(t.cost_usd)),
-      tile('cost per accepted change', money(t.cost_per_accepted_change)), tile('escalations per accepted', t.escalations_per_accepted_change == null ? 'n/a' : t.escalations_per_accepted_change.toFixed(1)));
+      figure('Work orders', String(t.work_orders)), figure('Runs', String(t.runs)), figure('Accepted and held', String(t.accepted)),
+      figure('First-attempt accept rate', pct(t.first_attempt_accept_rate)), figure('Spent', money(t.cost_usd)),
+      figure('Cost per accepted change', money(t.cost_per_accepted_change)),
+      figure('Escalations per accepted change', t.escalations_per_accepted_change == null ? null : t.escalations_per_accepted_change.toFixed(1)));
   }
 
   function renderRepos(repos) {
     var box = clear($('repos'));
-    if (!repos.length) { box.append(el('p', { class: 'empty', text: 'Nothing in the Ledger yet. Run a work order or the demo to see it here.' })); return; }
+    if (!repos.length) {
+      box.append(el('div', { class: 'table-wrap' }, [el('p', { class: 'empty', text: 'Nothing in the Ledger yet. Run a work order, or oafactory demo, and it appears here.' })]));
+      return;
+    }
     repos.forEach(function (r) {
       var rows = r.scoreboard.by_tier.map(function (t) {
-        return el('tr', null, [el('td', { text: 'Tier ' + t.tier }), el('td', { text: String(t.would_merge) }), el('td', { text: String(t.merged) }),
-          el('td', { text: String(t.held) }), el('td', { text: String(t.reverted) }), el('td', { text: pct(t.agreement) })]);
+        return el('tr', null, [el('td', { text: 'Tier ' + t.tier }), el('td', { class: 'num', text: String(t.would_merge) }), el('td', { class: 'num', text: String(t.merged) }),
+          el('td', { class: 'num', text: String(t.held) }), el('td', { class: 'num', text: String(t.reverted) }), el('td', { class: 'num', text: pct(t.agreement) || 'n/a' })]);
       });
-      var standing = r.standing.length ? r.standing.map(function (t) { return chip('Tier ' + t + ' earned', 'ok'); }) : [chip('no standing: a person merges everything', '')];
+      var tags = r.standing.length
+        ? r.standing.map(function (t) { return tag('Tier ' + t + ' merges on its own', 'ok'); })
+        : [tag('Shadow: a person merges everything', '')];
+      if (r.watching) tags.push(tag(r.watching + (r.watching === 1 ? ' change waits' : ' changes wait') + ' on the Watcher', 'warn'));
       var last = r.history.length ? r.history[r.history.length - 1] : null;
-      box.append(el('div', { class: 'card' }, [
+      box.append(el('article', { class: 'repo' }, [
         el('h3', { text: r.repo }),
-        el('p', null, standing.concat(r.watching ? [chip(r.watching + ' waiting on the Watcher', 'warn')] : [])),
-        el('table', null, [el('thead', null, [el('tr', null, ['Tier', 'would merge', 'merged', 'held', 'reverted', 'agreement'].map(function (h) { return el('th', { text: h }); }))]), el('tbody', null, rows)]),
-        last ? el('p', { class: 'muted', text: 'Last standing change: Tier ' + last.tier + (last.standing ? ' gained' : ' lost') + ' on ' + when(last.at) + ' (' + last.reason + ')' }) : null,
-        el('ul', { class: 'cmds' }, [
-          el('li', null, ['Promotion progress: ', el('code', { text: 'oafactory standing' })]),
-          el('li', null, ['Settle merged changes: ', el('code', { text: 'oafactory watch' })]),
-          el('li', { text: 'Run these in a checkout of ' + r.repo + '.' })]),
+        el('div', { class: 'tags' }, tags),
+        el('div', { class: 'table-wrap' }, [el('table', null, [
+          el('thead', null, [el('tr', null, [th('Tier'), th('Would merge', 'num'), th('Merged', 'num'), th('Held', 'num'), th('Reverted', 'num'), th('Agreement', 'num')])]),
+          el('tbody', null, rows)])]),
+        last ? el('p', { class: 'note', text: 'Tier ' + last.tier + (last.standing ? ' gained' : ' lost') + ' standing on ' + when(last.at) + ': ' + last.reason + '.' }) : null,
+        el('div', { class: 'cmds', 'aria-label': 'Commands to run in a checkout of ' + r.repo }, [
+          cmd('oafactory standing', 'promotion progress'), cmd('oafactory watch', 'settle merged changes')]),
       ]));
     });
   }
 
   function renderActive(runs) {
     var box = clear($('active'));
-    if (!runs.length) { box.append(el('p', { class: 'empty', text: 'No run is in progress.' })); return; }
+    if (!runs.length) { box.append(el('div', { class: 'table-wrap' }, [el('p', { class: 'empty', text: 'No run is in progress.' })])); return; }
     box.append(el('div', { class: 'table-wrap' }, [el('table', null, [
-      el('thead', null, [el('tr', null, ['Run', 'Repository', 'State', 'Change', 'Started', 'Spent'].map(function (h) { return el('th', { text: h }); }))]),
+      el('thead', null, [el('tr', null, [th('Run'), th('Repository'), th('State'), th('Change'), th('Started'), th('Spent', 'num')])]),
       el('tbody', null, runs.map(function (r) {
-        return el('tr', null, [el('td', { text: r.id }), el('td', { text: r.repo }), el('td', { text: r.state }), el('td', { text: r.change == null ? '' : '#' + r.change }),
-          el('td', { text: when(r.started_at) }), el('td', { text: money(r.cost_usd) + ' of ' + money(r.budget_usd) })]);
+        return el('tr', null, [el('td', { class: 'mono', text: r.id }), el('td', { text: r.repo }), el('td', null, [tag(r.state, 'warn')]),
+          el('td', { text: r.change == null ? '' : '#' + r.change }), el('td', { class: 'nowrap', text: when(r.started_at) }),
+          el('td', { class: 'num nowrap', text: money(r.cost_usd) + ' of ' + money(r.budget_usd) })]);
       }))])]));
   }
 
@@ -182,42 +316,62 @@ export const DASHBOARD_JS = `'use strict';
     });
   }
 
+  function outcomeOf(r) {
+    if (r.outcome) {
+      var o = OUTCOME[r.outcome.result] || [r.outcome.result, ''];
+      return tag(o[0] + (r.outcome.flaky.length ? ', flaky ' + r.outcome.flaky.join(', ') : ''), o[1]);
+    }
+    if (r.decision === 'merge' || r.decision === 'would_merge') return el('span', { class: 'muted', text: 'Not settled yet' });
+    return el('span', { class: 'muted', text: 'None' });
+  }
+
   function renderReceipts() {
     var box = clear($('receipts')), list = filtered();
-    if (!list.length) { box.append(el('p', { class: 'empty', text: 'No receipts match.' })); return; }
+    if (!state.data.receipts.length) { box.append(el('p', { class: 'empty', text: 'No receipts yet.' })); return; }
+    if (!list.length) { box.append(el('p', { class: 'empty', text: 'No receipt matches these filters.' })); return; }
     box.append(el('table', null, [
-      el('thead', null, [el('tr', null, ['Issued', 'Repository', 'Change', 'Tier', 'Decision', 'Spent', 'Outcome', 'Reason'].map(function (h) { return el('th', { text: h }); }))]),
+      el('thead', null, [el('tr', null, [th('Issued'), th('Repository'), th('Change'), th('Tier', 'num'), th('Decision'), th('Spent', 'num'), th('Afterwards'), th('Reason')])]),
       el('tbody', null, list.map(function (r) {
         var d = DECISION[r.decision] || [r.decision, ''];
-        var o = r.outcome ? chip(r.outcome.result + (r.outcome.flaky.length ? ' (flaky: ' + r.outcome.flaky.join(', ') + ')' : ''), OUTCOME[r.outcome.result])
-          : (r.decision === 'merge' || r.decision === 'would_merge' ? chip('watching or not merged yet', '') : document.createTextNode(''));
-        var tr = el('tr', { class: 'click' + (state.selected === r.id ? ' sel' : ''), tabindex: '0', onclick: function () { select(r.id); } }, [
-          el('td', { text: when(r.issued_at) }), el('td', { text: r.repo }), el('td', null, [changeLink(r)]), el('td', { text: String(r.tier) }),
-          el('td', null, [chip(d[0], d[1]), r.audit ? chip('audit', 'warn') : null]),
-          el('td', { text: money(r.cost_usd) }), el('td', null, [o]), el('td', { class: 'wrap', text: r.reason })]);
-        tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') select(r.id); });
+        var tr = el('tr', { class: 'pick', tabindex: '0', 'aria-selected': state.selected === r.id ? 'true' : 'false', onclick: function () { select(r.id); } }, [
+          el('td', { class: 'nowrap', text: when(r.issued_at) }), el('td', { text: r.repo }), el('td', null, [changeLink(r)]), el('td', { class: 'num', text: String(r.tier) }),
+          el('td', { class: 'nowrap' }, [tag(d[0], d[1]), r.audit ? ' ' : null, r.audit ? tag('Audit', 'warn') : null]),
+          el('td', { class: 'num', text: money(r.cost_usd) }), el('td', { class: 'nowrap' }, [outcomeOf(r)]), el('td', { class: 'reason', text: r.reason })]);
+        tr.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(r.id); } });
         return tr;
       }))]));
   }
 
+  function closeDetail() {
+    state.selected = null;
+    if (location.hash) history.replaceState(null, '', location.pathname);
+    $('detail').hidden = true;
+    $('split').classList.remove('open');
+    renderReceipts();
+  }
+
   function select(id) {
     state.selected = id;
+    history.replaceState(null, '', '#receipt=' + encodeURIComponent(id));
     renderReceipts();
     var panel = $('detail');
     panel.hidden = false;
-    panel.parentElement.classList.add('open');
-    clear(panel).append(el('p', { class: 'muted', text: 'Loading ' + id + '…' }));
-    fetch('/api/receipts/' + encodeURIComponent(id)).then(function (r) { return r.json(); }).then(function (d) {
+    $('split').classList.add('open');
+    clear(panel).append(el('p', { class: 'muted', text: 'Reading ' + id + '…' }));
+    fetch('/api/receipts/' + encodeURIComponent(id)).then(function (r) {
+      if (!r.ok) throw new Error(r.status === 404 ? 'this receipt is no longer in the Ledger' : 'the dashboard answered ' + r.status);
+      return r.json();
+    }).then(function (d) {
       if (state.selected !== id) return;
       clear(panel).append(
-        el('div', { class: 'detail-head' }, [
-          el('h3', { text: id }), el('button', { type: 'button', text: 'Close', onclick: function () { state.selected = null; panel.hidden = true; panel.parentElement.classList.remove('open'); renderReceipts(); } })]),
-        el('p', null, [d.signed ? chip('signed', 'ok') : chip('unsigned', '')]),
-        el('pre', { text: d.text || d.error || '' }),
-        el('ul', { class: 'cmds' }, [
-          el('li', null, ['Full receipt: ', el('code', { text: 'oafactory ledger show ' + id })]),
-          el('li', null, ['Same explanation: ', el('code', { text: 'oafactory explain ' + id })])]));
-    }).catch(function (e) { clear(panel).append(el('p', { text: 'Could not load the receipt: ' + e })); });
+        el('div', { class: 'detail-head' }, [el('h3', { text: id }), el('button', { class: 'btn', type: 'button', text: 'Close', onclick: closeDetail })]),
+        el('div', { class: 'paper' }, [
+          el('div', { class: 'tags' }, [d.signed ? tag('Signed', 'ok') : tag('Unsigned', '')]),
+          el('pre', { text: d.text })]),
+        el('div', { class: 'cmds' }, [cmd('oafactory explain ' + id), cmd('oafactory ledger show ' + id, 'the full receipt')]));
+    }).catch(function (e) {
+      if (state.selected === id) clear(panel).append(el('p', { class: 'problem', text: 'Could not read the receipt: ' + e.message + '.' }));
+    });
   }
 
   function renderRepoFilter(repos) {
@@ -228,16 +382,31 @@ export const DASHBOARD_JS = `'use strict';
   }
 
   function load() {
-    return fetch('/api/data').then(function (r) { if (!r.ok) throw new Error(r.status + ' ' + r.statusText); return r.json(); }).then(function (d) {
+    var btn = $('refresh');
+    btn.setAttribute('aria-busy', 'true');
+    return fetch('/api/data').then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t || r.status + ' ' + r.statusText); });
+      return r.json();
+    }).then(function (d) {
       state.data = d;
+      $('problem').hidden = true;
       $('updated').textContent = 'Updated ' + when(d.generated_at);
       renderTotals(d.totals); renderRepos(d.repos); renderActive(d.active); renderRepoFilter(d.repos); renderReceipts();
-    }).catch(function (e) { $('updated').textContent = 'Could not read the Ledger: ' + e.message; });
+      // A link to one receipt (#receipt=<id>) opens it once, on first load.
+      var m = /^#receipt=(.+)$/.exec(location.hash);
+      if (m && !state.opened) { state.opened = true; select(decodeURIComponent(m[1])); }
+    }).catch(function (e) {
+      var p = $('problem');
+      p.textContent = 'Could not read the Ledger: ' + e.message + '. Check that oafactory dashboard is still running, then refresh.';
+      p.hidden = false;
+      $('updated').textContent = 'Not updated';
+    }).then(function () { btn.removeAttribute('aria-busy'); });
   }
 
   ['f-repo', 'f-decision'].forEach(function (id) { $(id).addEventListener('change', renderReceipts); });
   $('f-text').addEventListener('input', renderReceipts);
   $('refresh').addEventListener('click', load);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && state.selected) closeDetail(); });
   load();
   setInterval(function () { if (!document.hidden) load(); }, 15000);
 })();
