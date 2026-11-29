@@ -1,0 +1,31 @@
+---
+title: Dashboard
+description: A read-only page on your own machine that shows what the factory has done, what it spent, and what still needs a person.
+---
+
+`oafactory dashboard` serves a page on `127.0.0.1` that reads your Ledger.
+
+```bash
+oafactory dashboard
+# OAFactory dashboard: http://127.0.0.1:4170
+```
+
+Open the address in a browser. The page refreshes every 15 seconds while it is visible.
+
+| Option | Default |
+|---|---|
+| `--ledger <path>` | `$OAFACTORY_LEDGER`, then `~/.oafactory/ledger.db` |
+| `--port <n>` | `4170`. Use `0` for any free port |
+
+## What it shows
+
+- **All repositories:** work orders, runs, changes accepted and held, the first-attempt accept rate, what has been spent, and the cost per accepted change.
+- **One card per repository:** which tiers have standing, how many changes are still waiting on the Watcher, and per tier the would-merge, merged, held and reverted counts and the agreement rate.
+- **Runs in progress**, with what each has spent of its budget.
+- **Receipts**, newest first, filterable by repository and decision and searchable. Select one to read it in plain words, the same text as `oafactory explain <receipt-id>`.
+
+## It never changes anything
+
+The dashboard has no buttons that act. Promoting a tier, gating a change and running the Watcher need the repository's own config and a role's credential, so they stay in the CLI, where each one is a deliberate command. The page shows the command to run instead, such as `oafactory standing` or `oafactory watch`.
+
+It listens on `127.0.0.1` only, answers only requests addressed to `127.0.0.1` or `localhost` so another website cannot read it through DNS rebinding, serves only `GET`, and loads nothing from the internet. Receipts contain text an agent wrote, such as change titles, and the page always shows it as text, never as markup.
