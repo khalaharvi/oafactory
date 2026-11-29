@@ -26,6 +26,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Fixed
 
 - The `claude-code` and `mini-swe-agent` Runner commands now work unattended in the Sandbox, as found in live runs. Claude Code no longer tries to call `api.anthropic.com` directly. mini-swe-agent skips its first-run setup prompt, names the model's provider, and no longer fetches a price list from GitHub. Every Runner now gets `OAFACTORY_API_STYLE`, not only the built-in one.
+- Credentials can live in one private file, `~/.oafactory/.env`, which every command loads; values set in the shell still win. `oafactory env init` writes a template readable only by you, and `oafactory env check --live` reports what is set and tries each credential against its own service, without printing secrets. Commands warn when the file is readable by others or inside a git repository.
 
 ## [0.3.0] - 2026-11-27
 

@@ -33,6 +33,7 @@
         "group": "Guides",
         "pages": [
           "guides/shadow-mode-github",
+          "guides/credentials",
           "guides/running-agents",
           "guides/mcp",
           "guides/evals",
