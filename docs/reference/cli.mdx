@@ -26,6 +26,7 @@ oafactory <command> [options]
 | `standing --promote <tier> --confirm <name>` | Promote an eligible tier |
 | `eval <suite.yaml> [--trials <k>] [--task <id,...>] [--baseline <results.json>]` | Run the factory on a fixed set of tasks k times each and grade the outcomes. See [Evaluating the factory](/guides/evals) |
 | `scoreboard [--json]` | Accept rate, cost, escalations, agreement and reverts |
+| `dashboard [--port <n>] [--evals <dir>]` | A read-only [dashboard](/guides/dashboard) of the Ledger on `127.0.0.1` (port 4170) |
 | `ledger export` | Every record as JSON Lines |
 | `ledger show <receipt-id>` | One receipt |
 | `transcript <run-id> [--json]` | Every model exchange of a run, as the Gateway recorded it |

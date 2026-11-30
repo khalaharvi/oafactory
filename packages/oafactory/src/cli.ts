@@ -21,6 +21,7 @@ import { DockerSandbox, LOOPBACK_ROUTE, LocalSandbox, SANDBOX_NETWORK, dockerGat
 import { scoreboard } from './scoreboard.js';
 import { TranscriptStore, renderTranscript } from './transcripts.js';
 import { parseEvalSuite, renderEvalReport, runEval, type EvalReport } from './eval.js';
+import { serveDashboard, sourceFromDb } from './dashboard.js';
 import { hasStanding, promote, promotionStatus } from './standing.js';
 import type { ChangedFile, Tier, WorkOrder } from './types.js';
 import { watch } from './watcher.js';
@@ -58,6 +59,8 @@ Operate the factory
 
 Inspect
   scoreboard [--json]          Accept rate, cost, escalations, agreement and reverts
+  dashboard [--port <n>] [--evals <dir>]
+                               A read-only dashboard of the Ledger and eval results on localhost (port 4170)
   ledger export                Every record as JSON Lines
   ledger show <receipt-id>     One receipt
   transcript <run-id> [--json] Every model exchange of a run, recorded by the Gateway
@@ -356,6 +359,18 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     return 0;
   },
 
+  async dashboard(_a, flags) {
+    const path = (flags.ledger as string | undefined) ?? defaultLedgerPath();
+    const db = openDb(path);
+    const port = flags.port === undefined ? 4170 : Number(flags.port);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`--port must be a port number, got ${String(flags.port)}`);
+    const server = await serveDashboard(sourceFromDb(new Ledger(db), db, { evalsDir: (flags.evals as string | undefined) ?? join(homedir(), '.oafactory', 'evals') }), { port });
+    out(`OAFactory dashboard: ${server.url}`);
+    out(`Reading ${path}. Read-only; press Ctrl+C to stop.`);
+    await new Promise(() => {});
+    return 0;
+  },
+
   async scoreboard(_a, flags) {
     const { ledger } = stores(flags);
     const sb = scoreboard(ledger, flags.repo as string | undefined);
@@ -493,7 +508,7 @@ export async function main(argv: string[]): Promise<number> {
       'no-comment': { type: 'boolean' }, 'merge-reverts': { type: 'boolean' },
       repo: { type: 'string' }, host: { type: 'string' }, ledger: { type: 'string' }, base: { type: 'string' }, scope: { type: 'string' }, wait: { type: 'string' },
       issue: { type: 'string' }, sandbox: { type: 'string' }, image: { type: 'string' }, network: { type: 'string' }, signer: { type: 'string' }, 'signing-key': { type: 'string' },
-      'gateway-config': { type: 'string' }, listen: { type: 'string' }, every: { type: 'string' }, promote: { type: 'string' }, confirm: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' }, trials: { type: 'string' }, task: { type: 'string' }, baseline: { type: 'string' },
+      'gateway-config': { type: 'string' }, listen: { type: 'string' }, every: { type: 'string' }, promote: { type: 'string' }, confirm: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' }, trials: { type: 'string' }, task: { type: 'string' }, baseline: { type: 'string' }, port: { type: 'string' }, evals: { type: 'string' },
     },
   });
   if (values.version) { out(VERSION); return 0; }
