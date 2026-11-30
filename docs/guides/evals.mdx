@@ -29,6 +29,8 @@ Each eval writes its results and a database of its own under `~/.oafactory/evals
 
 The command exits with status 1 unless every task passed every trial.
 
+In this repository, the **Live** workflow runs the example suite on Linux on demand: run it from the Actions tab with **eval** ticked. It needs an `ANTHROPIC_API_KEY` repository secret, writes the report to the run's summary, and keeps the results and the eval database (with its transcripts) as an artifact.
+
 ## Writing a suite
 
 ```yaml
