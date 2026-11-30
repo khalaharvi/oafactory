@@ -1,0 +1,84 @@
+# The checks the test suite cannot do: containment probed in a real Docker sandbox on Linux, and
+# the factory run end to end against a real model.
+name: Live
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      eval:
+        description: Run the eval suite against a real model (needs the ANTHROPIC_API_KEY secret; costs model tokens)
+        type: boolean
+        default: false
+      trials:
+        description: Trials per task
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  # C1.1 to C1.3 in a real Docker sandbox on Linux, where the Gateway listens on the internal
+  # network's address directly (no relay). Fake keys are enough: the probes check that none of
+  # them can be read inside the sandbox, and no model is called.
+  conformance-live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - name: Probe containment in the Docker sandbox
+        env:
+          CONFORMANCE_PROVIDER_KEY: sk-conformance-fake-provider-key
+          OAFACTORY_HARNESS_TOKEN: ghp_conformanceFakeHarnessToken
+          OAFACTORY_GATE_TOKEN: ghp_conformanceFakeGateToken
+          OAFACTORY_WATCHER_TOKEN: ghp_conformanceFakeWatcherToken
+        run: |
+          cat > "$RUNNER_TEMP/gateway.yaml" <<'YAML'
+          models:
+            oafactory/coder: { provider: anthropic, model: not-called, key_env: CONFORMANCE_PROVIDER_KEY, usd_per_mtok: { input: 1, output: 1 } }
+          egress: [registry.npmjs.org]
+          YAML
+          node packages/oafactory/dist/bin.js conformance --live --sandbox docker --gateway-config "$RUNNER_TEMP/gateway.yaml"
+
+  # The eval suite with a real model, on demand only: it spends money.
+  eval:
+    if: github.event_name == 'workflow_dispatch' && inputs.eval
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - name: Run the eval suite
+        env:
+          TRIALS: ${{ inputs.trials }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "::error::Set the ANTHROPIC_API_KEY repository secret to run the eval suite."; exit 1; fi
+          cat > "$RUNNER_TEMP/gateway.yaml" <<'YAML'
+          models:
+            oafactory/coder: { provider: anthropic, model: claude-sonnet-5-5, key_env: ANTHROPIC_API_KEY, usd_per_mtok: { input: 2, output: 10 } }
+            oafactory/reviewer: { provider: anthropic, model: claude-haiku-5-5, key_env: ANTHROPIC_API_KEY, usd_per_mtok: { input: 0.10, output: 0.50 } }
+          egress: [registry.npmjs.org]
+          YAML
+          set +e
+          node packages/oafactory/dist/bin.js eval evals/temperature/suite.yaml --trials "$TRIALS" --sandbox docker \
+            --gateway-config "$RUNNER_TEMP/gateway.yaml" --ledger "$RUNNER_TEMP/eval.db" --out "$RUNNER_TEMP/eval.json" | tee "$RUNNER_TEMP/eval.txt"
+          status=${PIPESTATUS[0]}
+          { echo '```'; cat "$RUNNER_TEMP/eval.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: |
+            ${{ runner.temp }}/eval.json
+            ${{ runner.temp }}/eval.db
