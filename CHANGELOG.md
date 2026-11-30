@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Eval tasks can expect the Reviewer's verdict with `expect.review`, so a suite can tell a careful reviewer from one that approves anything; the Gate refuses unsafe work either way. The example suite now expects approval for correct work and no approval for the two refusals.
+
+### Added
+
 - The Gateway records every model exchange of a run, the Runner's and the Reviewer's, outside the Sandbox, and `oafactory transcript <run-id>` shows it as a readable conversation. Only new messages are stored each turn, streamed responses are reassembled, and no key is recorded. `OAFACTORY_TRANSCRIPTS=off` turns it off.
 ### Changed
 
