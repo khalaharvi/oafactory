@@ -1,0 +1,42 @@
+# OAFactory config. The Gate reads this file from the base branch only.
+# Reference: https://oafactory.org/docs/reference/factory-config
+apiVersion: oafactory/v1alpha1
+kind: Factory
+
+# Any change to these paths is Tier 3 and always goes to a person.
+protected: [.oafactory/, .github/, "*package.json", "*AGENTS.md", "*CLAUDE.md", "*GEMINI.md", "*.cursorrules", "*.cursor/rules/*", "*.claude/*", "*.github/copilot-instructions.md", "*.mcp.json"]
+# New files are allowed here; modifying or deleting an existing one is Tier 3.
+append_only: [test/]
+
+checks:
+  # Exact CI job names that must pass on the head commit.
+  required: [test]
+  # Checks whose definitions live outside this repository, unreadable by the Worker.
+  holdout: []
+
+budget: { usd_per_run: 2.50, minutes_per_run: 30, max_attempts: 2 }
+
+roles:
+  # Model names are aliases resolved by your Gateway config (~/.oafactory/gateway.yaml).
+  # builtin is OAFactory's own small agent. Others: mini-swe-agent, claude-code, pi, codex, or command.
+  runner:   { use: builtin, model: oafactory/coder }
+  reviewer: { use: builtin, model: oafactory/reviewer }
+
+tiers:
+  default: 2
+  rules:
+    - { paths: ["docs/**", "*.md"], tier: 0 }
+    - { paths: ["src/**", "test/**"], tier: 1 }
+  limits:
+    0: { max_lines: 200, max_files: 10 }
+    1: { max_lines: 150, max_files: 5 }
+
+autonomy:
+  # shadow: the Gate records what it would do; people merge everything.
+  mode: shadow
+  promote:
+    0: { after_held: 20, min_agreement: 0.95, max_reverts: 0 }
+    1: { after_held: 50, min_agreement: 0.95, max_reverts: 0 }
+  audit_rate: 0.10
+
+watch: { window_hours: 168 }

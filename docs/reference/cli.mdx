@@ -24,6 +24,7 @@ oafactory <command> [options]
 | `watch [--every <minutes>] [--merge-reverts]` | Watch merged changes; rerun, revert and record outcomes |
 | `standing` | Show standing and promotion progress per tier |
 | `standing --promote <tier> --confirm <name>` | Promote an eligible tier |
+| `eval <suite.yaml> [--trials <k>] [--task <id,...>] [--baseline <results.json>]` | Run the factory on a fixed set of tasks k times each and grade the outcomes. See [Evaluating the factory](/guides/evals) |
 | `scoreboard [--json]` | Accept rate, cost, escalations, agreement and reverts |
 | `ledger export` | Every record as JSON Lines |
 | `ledger show <receipt-id>` | One receipt |

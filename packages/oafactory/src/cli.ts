@@ -20,6 +20,7 @@ import { LocalKeySigner, SigstoreSigner, verifyEnvelope, type Signer } from './r
 import { DockerSandbox, LOOPBACK_ROUTE, LocalSandbox, SANDBOX_NETWORK, dockerGatewayRoute, type GatewayRoute, type Sandbox } from './sandbox.js';
 import { scoreboard } from './scoreboard.js';
 import { TranscriptStore, renderTranscript } from './transcripts.js';
+import { parseEvalSuite, renderEvalReport, runEval, type EvalReport } from './eval.js';
 import { hasStanding, promote, promotionStatus } from './standing.js';
 import type { ChangedFile, Tier, WorkOrder } from './types.js';
 import { watch } from './watcher.js';
@@ -63,6 +64,8 @@ Inspect
   ledger verify <receipt-id> --key <public.pem>
   keys generate [--out <dir>]  Create a local signing key (evaluation only; use Sigstore to merge)
   conformance [--live]         List the conformance tests; --live probes your Sandbox
+  eval <suite.yaml> [--trials <k>] [--task <id,...>] [--baseline <results.json>]
+                               Run the factory on a fixed set of tasks, k times each, and grade the outcomes
 
 Common options
   --repo <owner/name>          Default: read from the origin remote
@@ -418,6 +421,40 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     throw new Error('usage: oafactory gateway init | serve');
   },
 
+  async eval(args, flags) {
+    const suitePath = args[0];
+    if (!suitePath) throw new Error('usage: oafactory eval <suite.yaml> [--trials <k>] [--task <id,id>] [--baseline <results.json>] [--out <results.json>]');
+    const suite = parseEvalSuite(await readFile(resolve(suitePath), 'utf8'));
+    // Each eval gets a database of its own, so its runs never touch the Ledger's standing or scoreboard.
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
+    const dir = join(homedir(), '.oafactory', 'evals');
+    await mkdir(dir, { recursive: true });
+    const dbPath = (flags.ledger as string | undefined) ?? join(dir, `${suite.name}-${stamp}.db`);
+    const outPath = (flags.out as string | undefined) ?? join(dir, `${suite.name}-${stamp}.json`);
+    const baseline = flags.baseline ? JSON.parse(await readFile(resolve(flags.baseline as string), 'utf8')) as EvalReport : undefined;
+    const trials = flags.trials === undefined ? undefined : Number(flags.trials);
+    if (trials !== undefined && (!Number.isInteger(trials) || trials < 1)) throw new Error(`--trials must be a whole number of at least 1, got ${String(flags.trials)}`);
+
+    const { ledger, store } = stores({ ...flags, ledger: dbPath });
+    const gateway = await loadGateway({ ...flags, ledger: dbPath }, store);
+    const { sandbox, route } = await makeSandbox(flags);
+    const server = await gateway.listen(`${route.listenHost}:0`);
+    let link: { url: string; close(): Promise<void> } | undefined;
+    try {
+      link = await route.connect(server.port);
+      const report = await runEval(suite, dirname(resolve(suitePath)), {
+        gateway, gatewayUrl: link.url, sandbox, ledger, store, runTag: stamp.toLowerCase(), log: flags.verbose ? err : (m) => { if (m.startsWith('eval ')) err(m); },
+      }, { trials, only: typeof flags.task === 'string' ? flags.task.split(',') : undefined, baseline });
+      await writeFile(outPath, JSON.stringify(report, null, 2) + '\n');
+      out(flags.json ? JSON.stringify(report, null, 2) : renderEvalReport(report));
+      if (!flags.json) out(`\nResults: ${outPath}\nTranscripts: oafactory transcript <run-id> --ledger ${dbPath}`);
+      return report.pass_pow_k === report.tasks.length ? 0 : 1;
+    } finally {
+      await link?.close();
+      await server.close();
+    }
+  },
+
   async conformance(_a, flags) {
     if (!flags.live) {
       out('The conformance suite is the test suite: run `npm test` in packages/oafactory.\nEach test is named after its ID in spec section 12 (C1.1 to C3.8).\n\n`oafactory conformance --live --sandbox docker --image <image>` probes C1.1 to C1.3 in your real Sandbox.');
@@ -456,7 +493,7 @@ export async function main(argv: string[]): Promise<number> {
       'no-comment': { type: 'boolean' }, 'merge-reverts': { type: 'boolean' },
       repo: { type: 'string' }, host: { type: 'string' }, ledger: { type: 'string' }, base: { type: 'string' }, scope: { type: 'string' }, wait: { type: 'string' },
       issue: { type: 'string' }, sandbox: { type: 'string' }, image: { type: 'string' }, network: { type: 'string' }, signer: { type: 'string' }, 'signing-key': { type: 'string' },
-      'gateway-config': { type: 'string' }, listen: { type: 'string' }, every: { type: 'string' }, promote: { type: 'string' }, confirm: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' },
+      'gateway-config': { type: 'string' }, listen: { type: 'string' }, every: { type: 'string' }, promote: { type: 'string' }, confirm: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' }, trials: { type: 'string' }, task: { type: 'string' }, baseline: { type: 'string' },
     },
   });
   if (values.version) { out(VERSION); return 0; }
