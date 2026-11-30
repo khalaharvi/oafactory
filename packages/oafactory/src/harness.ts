@@ -242,14 +242,17 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
 /**
  * What the next attempt is told, built from the Gate's receipt and the stored
  * review, never from the Runner's own account. Returns null when nothing in it
- * is the Runner's to fix: the spec allows another attempt only after a failed
- * check or a request for changes.
+ * is the Runner's to fix (the spec allows another attempt only after a failed
+ * check or a request for changes), or when the change is Tier 3.
  */
 export function retryFeedback(p: ReceiptPredicate, review: ReviewRow | undefined, attempt: number, change: number): string | null {
   const checks = p.evidence.find((e) => e.kind === 'checks');
   const failed = Object.entries((checks?.detail ?? {}) as Record<string, string>).filter(([, v]) => v === 'failure').map(([k]) => k);
   const changesRequested = review?.verdict === 'request_changes';
   if (!failed.length && !changesRequested) return null;
+  // A Tier 3 change always goes to a person, however good the next attempt is: another attempt only spends money.
+  // Found by `oafactory eval`: a change to CI was retried after review and came back as Tier 3 again.
+  if (p.tier.value === 3) return null;
   const required = requiredAt(p.tier.value, p.evidence);
   const missing = p.evidence.filter((e) => required.has(e.kind) && !e.met).map((e) => {
     const reason = typeof (e.detail as { reason?: unknown } | undefined)?.reason === 'string' ? `: ${(e.detail as { reason: string }).reason.split('\n')[0]!.slice(0, 200)}` : '';
