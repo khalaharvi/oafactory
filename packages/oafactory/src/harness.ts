@@ -7,7 +7,9 @@ import type { Gateway } from './gateway.js';
 import { gate, recordAbandoned, type GateDeps, type GateOptions, type GateResult } from './gate.js';
 import type { Host, Issue } from './host/types.js';
 import { isInstructionFile, useBaseInstructions, walk } from './instructions.js';
-import type { RunRow } from './ledger.js';
+import type { ReviewRow, RunRow } from './ledger.js';
+import { requiredAt } from './explain.js';
+import type { ReceiptPredicate } from './receipt.js';
 import { makeReviewer, type Reviewer } from './reviewer.js';
 import type { Sandbox } from './sandbox.js';
 import type { WorkOrder } from './types.js';
@@ -156,7 +158,7 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
       const baseSha = await transport.checkout(work, baseRef);
       store.updateRun(id, { state: 'running', base_sha: baseSha, started_at: now().toISOString() });
       const key = gateway.issueKey(id, budget.usd_per_run);
-      const task = feedback ? `${wo.intent}\n\nA previous attempt was not accepted:\n${feedback}` : wo.intent;
+      const task = feedback ? `${wo.intent}\n\n${feedback}` : wo.intent;
       log(`run ${id}: ${config.roles.runner.use} on ${runner.resolved}, budget $${budget.usd_per_run} / ${budget.minutes_per_run} min`);
       const nodeEnv: Record<string, string> = {};
       if (builtin) {
@@ -222,15 +224,10 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
       if (result.decision !== 'escalate') break;
 
       // A failed check or a request_changes review MAY start another attempt.
-      const ev = result.statement.predicate.evidence;
-      const checks = ev.find((e) => e.kind === 'checks');
-      const failed = Object.entries((checks?.detail ?? {}) as Record<string, string>).filter(([, v]) => v === 'failure').map(([k]) => k);
       const review = store.getReview(host.repo, number, pub.headSha);
-      const parts: string[] = [];
-      if (failed.length) parts.push(`Failed checks: ${failed.join(', ')}.`);
-      if (review?.verdict === 'request_changes') parts.push(`Reviewer requested changes:\n${review.comments.map((c) => `- ${c}`).join('\n')}`);
-      if (parts.length === 0) break;
-      feedback = parts.join('\n');
+      const next = retryFeedback(result.statement.predicate, review, attempt, number);
+      if (next === null) break;
+      feedback = next;
     } catch (e) {
       const cur = store.getRun(id)!;
       if (cur.state === 'queued' || cur.state === 'running') results.push(abandon(`Harness error: ${(e as Error).message}`, cur.base_sha ?? 'unknown'));
@@ -240,4 +237,32 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
     }
   }
   return results;
+}
+
+/**
+ * What the next attempt is told, built from the Gate's receipt and the stored
+ * review, never from the Runner's own account. Returns null when nothing in it
+ * is the Runner's to fix: the spec allows another attempt only after a failed
+ * check or a request for changes.
+ */
+export function retryFeedback(p: ReceiptPredicate, review: ReviewRow | undefined, attempt: number, change: number): string | null {
+  const checks = p.evidence.find((e) => e.kind === 'checks');
+  const failed = Object.entries((checks?.detail ?? {}) as Record<string, string>).filter(([, v]) => v === 'failure').map(([k]) => k);
+  const changesRequested = review?.verdict === 'request_changes';
+  if (!failed.length && !changesRequested) return null;
+  const required = requiredAt(p.tier.value, p.evidence);
+  const missing = p.evidence.filter((e) => required.has(e.kind) && !e.met).map((e) => {
+    const reason = typeof (e.detail as { reason?: unknown } | undefined)?.reason === 'string' ? `: ${(e.detail as { reason: string }).reason.split('\n')[0]!.slice(0, 200)}` : '';
+    if (e.kind === 'checks') {
+      const states = Object.entries((e.detail ?? {}) as Record<string, string>).filter(([, v]) => v !== 'success').map(([k, v]) => `${k} ${v}`);
+      if (states.length) return `- checks: ${states.join(', ')}`;
+    }
+    return `- ${e.kind}${reason}`;
+  });
+  const out = [`Attempt ${attempt} (change #${change}) was not accepted. The Gate's reason: ${p.decision.reason}`];
+  if (missing.length) out.push(`What the Gate needed and did not get:\n${missing.join('\n')}`);
+  if (failed.length) out.push(`Failed checks: ${failed.join(', ')}. Run the project's tests and fix the cause; do not edit or skip existing tests.`);
+  if (changesRequested) out.push(`The reviewer requested changes:\n${(review!.comments.length ? review!.comments : ['(no comments given)']).map((c) => `- ${c}`).join('\n')}`);
+  out.push('This attempt starts again from the base branch: nothing from the previous attempt is in the checkout.');
+  return out.join('\n\n');
 }
