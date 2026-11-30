@@ -13,6 +13,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Changed
 
 - The built-in Reviewer judges four things separately (task, scope, tests, and whether the claims the change adds are true), each as pass, fail or unknown. Any fail requests changes; unknown is never an approval. It can ask to run up to three commands in the Sandbox to check a claim before its final answer. Reviews can now be recorded as `unknown`, and receipts and `explain` say when the reviewer could not judge part of a change.
+- `roles.runner.by_tier` picks the Runner's model per tier, so low-risk work can use a cheaper model. The tier is predicted from the work order's scope before the run; the Gate still classifies the real change, and the receipt records the model that ran.
 
 ## [0.3.0] - 2026-11-27
 

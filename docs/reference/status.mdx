@@ -45,6 +45,7 @@ All eight steps of the spec's build order:
 |---|---|---|
 | Behavior checks | `behavior` evidence is produced by "a check"; no config field names one | Adds `checks.behavior`, a list of check names |
 | Runner and Reviewer commands | `roles.*` has `use` and `model` | Adds `command`, used when `use: command` |
+| Runner model per tier | `roles.runner` has one `model` | Adds `roles.runner.by_tier`, chosen from the tier the work order's scope points to |
 | Promotion window | "last `after_held` `would_merge` changes all ended `held`" alongside a minimum agreement below 1.0 | See [Standing](/concepts/standing): the window is merged changes; agreement also counts closed ones |
 | Outcomes | Written at the end of the watch window or on revert | Also written when a person closes a would-merge change, and when a pinned merge is refused |
 | Run records | The Ledger has three record kinds | Run state, reviews and Gateway usage live in separate, mutable tables in the same database file |
