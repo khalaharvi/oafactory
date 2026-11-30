@@ -78,7 +78,7 @@ roles:
   reviewer: { use: builtin, model: oafactory/reviewer }
 ```
 
-`builtin` is OAFactory's own small coding agent, so there is nothing else to install. It can list, read and write files, replace text, and run commands, all inside the project directory, and it stops when it calls its `finish` tool, after 40 turns, or when the budget is spent. It works with Anthropic-style and OpenAI-style model APIs. The Harness mounts it into the Sandbox read-only.
+`builtin` is OAFactory's own small coding agent, so there is nothing else to install. It can list, search, read and write files, replace text, and run commands, all inside the project directory, and it stops when it calls its `finish` tool, after 40 turns, or when the budget is spent. It follows a fixed routine: run the project's tests before changing anything, so it knows what already failed; check every claim it writes; run the tests again after its last edit; and report in `finish` what it ran. That report is for people reading the change. The Gate never takes it as evidence. It works with Anthropic-style and OpenAI-style model APIs. The Harness mounts it into the Sandbox read-only.
 
 | `use` | Command the Harness runs in the Sandbox |
 |---|---|
@@ -164,7 +164,7 @@ The issue must carry the `oafactory` label, and the Harness checks that whoever 
 2. If the run reaches its dollar or time budget, it stops and ends `abandoned`, with a receipt. The Gateway refuses further requests once the budget is spent.
 3. Otherwise the Harness commits the files, pushes `oafactory/<id>-<attempt>` and opens a pull request.
 4. The Reviewer runs. The Gate waits for checks (30 minutes by default, `--wait` to change) and decides.
-5. If a check failed or the Reviewer asked for changes, another attempt may start from the base branch, up to `max_attempts`. Each attempt is its own run with its own receipt.
+5. If a check failed or the Reviewer asked for changes, another attempt may start from the base branch, up to `max_attempts`. Each attempt is its own run with its own receipt. The next attempt is told, from the Gate's receipt, what evidence was missing, which checks failed and what the Reviewer asked for.
 
 ## Transcripts
 

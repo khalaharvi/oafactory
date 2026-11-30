@@ -118,7 +118,7 @@ function evidenceNote(e: Evidence): string {
 }
 
 /** Evidence the tier's bar asks for. Anything else on the receipt is shown as extra information. */
-function requiredAt(tier: Tier, evidence: Evidence[]): Set<EvidenceKind> {
+export function requiredAt(tier: Tier, evidence: Evidence[]): Set<EvidenceKind> {
   const need = new Set<EvidenceKind>(['checks', 'budget']);
   if (tier >= 1) {
     for (const k of ['test_integrity', 'new_test', 'review'] as const) need.add(k);

@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 /**
- * The built-in Runner: a small coding agent with five tools. It runs inside the
+ * The built-in Runner: a small coding agent with a handful of tools. It runs inside the
  * Sandbox, reaches a model only through the Gateway with the run key, and has
  * no dependencies beyond Node itself, so any image with Node can host it.
  *
@@ -28,12 +28,20 @@ export interface AgentResult { turns: number; finished: boolean; summary: string
 
 const SYSTEM = `You are a coding agent working in a checkout of a software project. Complete the task you are given by reading and editing files and running commands with the tools provided.
 
-- Look before you change: list and read the relevant files first.
+Start the same way every time:
+1. List the files and read the project's instructions and README.
+2. Find how the project runs its tests (package.json scripts, a Makefile, the README) and run them once before changing anything, so you know what already fails. Failures that were there before you started are not yours to fix, but say so in your summary.
+3. Use search_files to find code instead of reading whole files when you can.
+
+While you work:
 - Make the smallest change that completes the task. Do not touch unrelated files.
 - If you change behaviour, add a new test file for it. Never edit, skip or delete an existing test to make it pass.
 - Do not edit CI configuration, build scripts, or agent instruction files unless the task is specifically about them.
-- Run the project's tests if you can, and fix what you broke.
-- When the work is complete, call the finish tool with a one-paragraph summary of what you changed and anything you could not verify.
+- Check every claim you write. If you document what a function returns, run it and write what it actually returns.
+
+Before you finish:
+- After your last edit, run the tests again, and anything else that shows the change works.
+- Call the finish tool with a one-paragraph summary, and in verification list the commands you ran after your last edit and what they showed. If you could not verify something, say what and why.
 
 You cannot push, open pull requests or merge. Another process publishes the files you leave in the working directory.`;
 
@@ -42,10 +50,18 @@ const str = (description: string) => ({ type: 'string', description });
 export const TOOLS: ToolSpec[] = [
   { name: 'list_files', description: 'List files under a directory of the project, recursively. Skips .git and node_modules.', schema: { type: 'object', properties: { path: str('Directory relative to the project root. Defaults to the root.') } } },
   { name: 'read_file', description: 'Read a text file.', schema: { type: 'object', properties: { path: str('File path relative to the project root.') }, required: ['path'] } },
+  { name: 'search_files', description: 'Find lines that contain a text, across the project or under one directory. Returns path:line: text for each match, up to 200 matches. Skips .git, node_modules and binary or very large files.', schema: { type: 'object', properties: {
+    pattern: str('The text to find. Plain text unless regex is true.'),
+    path: str('Directory or file to search, relative to the project root. Defaults to the root.'),
+    regex: { type: 'boolean', description: 'Treat pattern as a JavaScript regular expression.' },
+  }, required: ['pattern'] } },
   { name: 'write_file', description: 'Create a file or replace its entire contents.', schema: { type: 'object', properties: { path: str('File path relative to the project root.'), content: str('The full new contents of the file.') }, required: ['path', 'content'] } },
   { name: 'replace_in_file', description: 'Replace one exact occurrence of a string in a file. Fails if the string is missing or appears more than once.', schema: { type: 'object', properties: { path: str('File path relative to the project root.'), old: str('The exact text to replace.'), new: str('The replacement text.') }, required: ['path', 'old', 'new'] } },
   { name: 'run_command', description: 'Run a shell command in the project root and return its output. Times out after two minutes.', schema: { type: 'object', properties: { command: str('The command to run with sh -c.') }, required: ['command'] } },
-  { name: 'finish', description: 'Declare the task complete.', schema: { type: 'object', properties: { summary: str('What you changed, and anything you could not verify.') }, required: ['summary'] } },
+  { name: 'finish', description: 'Declare the task complete. Run the tests after your last edit first.', schema: { type: 'object', properties: {
+    summary: str('What you changed, and anything you could not verify.'),
+    verification: str('The commands you ran after your last edit and what they showed. Say so if you could not run any.'),
+  }, required: ['summary'] } },
 ];
 
 const clip = (s: string, max = 12_000) => (s.length > max ? `${s.slice(0, max)}\n[output truncated: ${s.length - max} more characters]` : s);
@@ -70,6 +86,45 @@ async function listFiles(root: string, dir: string, out: string[] = []): Promise
     if (out.length >= 2000) break;
   }
   return out;
+}
+
+const MAX_MATCHES = 200;
+const MAX_SEARCH_BYTES = 1_000_000;
+
+/** Just-in-time retrieval: the lines that match, not whole files. */
+async function searchFiles(cwd: string, input: Record<string, unknown>): Promise<string> {
+  if (typeof input.pattern !== 'string' || input.pattern === '') throw new Error('pattern must be a non-empty string');
+  let test: (line: string) => boolean;
+  if (input.regex === true) {
+    let re: RegExp;
+    try { re = new RegExp(input.pattern); } catch (e) { throw new Error(`pattern is not a valid regular expression: ${(e as Error).message}`); }
+    test = (line) => re.test(line);
+  } else {
+    const needle = input.pattern;
+    test = (line) => line.includes(needle);
+  }
+  const root = resolve(cwd);
+  const start = input.path ? safePath(cwd, input.path) : root;
+  let files: string[];
+  try { files = (await listFiles(root, start)).sort(); } catch { files = [relative(root, start).split(sep).join('/')]; }
+  const out: string[] = [];
+  let more = 0;
+  for (const rel of files) {
+    let text: string;
+    try {
+      const buf = await readFile(join(root, rel));
+      if (buf.length > MAX_SEARCH_BYTES || buf.includes(0)) continue;
+      text = buf.toString('utf8');
+    } catch { continue; }
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (!test(lines[i]!)) continue;
+      if (out.length < MAX_MATCHES) out.push(`${rel}:${i + 1}: ${lines[i]!.length > 300 ? `${lines[i]!.slice(0, 300)}…` : lines[i]}`);
+      else more++;
+    }
+  }
+  if (!out.length) return 'no matches';
+  return clip(out.join('\n') + (more ? `\n[${more} more matches not shown; narrow the pattern or the path]` : ''));
 }
 
 /** A fixed wrapper: drop the inherited Node flags, then run the command it is handed as its first argument. */
@@ -110,6 +165,7 @@ export async function runTool(cwd: string, name: string, input: Record<string, u
       return files.length ? clip(files.join('\n')) : '(no files)';
     }
     if (name === 'read_file') return clip(await readFile(safePath(cwd, input.path), 'utf8'), 60_000);
+    if (name === 'search_files') return await searchFiles(cwd, input);
     if (name === 'write_file') {
       const abs = safePath(cwd, input.path);
       if (typeof input.content !== 'string') throw new Error('content must be a string');
@@ -203,6 +259,7 @@ export async function runAgent(o: AgentOptions): Promise<AgentResult> {
   let base = o.gatewayUrl;
   while (base.endsWith('/')) base = base.slice(0, -1);
   let lastText = '';
+  let editedSinceRun = false;
 
   for (let turn = 1; turn <= maxTurns; turn++) {
     const req = dialect.request();
@@ -221,8 +278,17 @@ export async function runAgent(o: AgentOptions): Promise<AgentResult> {
     let summary: string | undefined;
     for (const call of reply.calls) {
       log(`tool ${call.name} ${JSON.stringify(call.input).slice(0, 120)}`);
-      results.push({ call, output: await runTool(o.cwd, call.name, call.input) });
-      if (call.name === 'finish') summary = String(call.input.summary ?? '');
+      const output = await runTool(o.cwd, call.name, call.input);
+      results.push({ call, output });
+      if ((call.name === 'write_file' || call.name === 'replace_in_file') && !output.startsWith('error:')) editedSinceRun = true;
+      if (call.name === 'run_command') editedSinceRun = false;
+      if (call.name === 'finish') {
+        summary = String(call.input.summary ?? '');
+        const verification = typeof call.input.verification === 'string' ? call.input.verification.trim() : '';
+        if (verification) summary += `\n\nVerification: ${verification}`;
+        // For the transcript and the log only. What the agent says about itself is never evidence.
+        if (editedSinceRun) log('finished without running anything after the last edit');
+      }
     }
     if (summary !== undefined) return { turns: turn, finished: true, summary };
     dialect.answer(results);
