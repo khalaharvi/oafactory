@@ -14,6 +14,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Releases attach both packages as tarballs with a CycloneDX SBOM each and a build-provenance attestation, and publish them to npm with provenance when an `NPM_TOKEN` secret is set, so `npx oafactory` works. Both packages now ship their LICENSE and a `repository` field.
+
+### Added
+
 - Eval tasks can expect the Reviewer's verdict with `expect.review`, so a suite can tell a careful reviewer from one that approves anything; the Gate refuses unsafe work either way. The example suite now expects approval for correct work and no approval for the two refusals.
 
 ### Added

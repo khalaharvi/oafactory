@@ -11,7 +11,9 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: write      # create the tag and the release
+  id-token: write      # npm provenance and build attestations
+  attestations: write  # attest the packed tarballs
 
 concurrency:
   group: release
@@ -20,6 +22,9 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      # Read by the publish step's condition: a step's own env is not visible to its `if`.
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: Find the version and whether it is already tagged
@@ -54,9 +59,43 @@ jobs:
           npm run typecheck
           npm test
           npm run build
+      - name: Pack the packages and describe what is in them
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for d in packages/oafactory packages/mcp; do cmp LICENSE "$d/LICENSE"; done
+          mkdir -p artifacts
+          npm pack -w oafactory -w oafactory-mcp --pack-destination artifacts
+          # A CycloneDX SBOM per package, from the package as a user installs it.
+          for name in oafactory oafactory-mcp; do
+            dir=$(mktemp -d)
+            tarballs="$GITHUB_WORKSPACE/artifacts/$name-$VERSION.tgz"
+            # oafactory-mcp depends on this release of oafactory, which is not on npm yet.
+            if [ "$name" = oafactory-mcp ]; then tarballs="$GITHUB_WORKSPACE/artifacts/oafactory-$VERSION.tgz $tarballs"; fi
+            (cd "$dir" && npm init -y >/dev/null && npm install --no-audit --no-fund $tarballs >/dev/null)
+            (cd "$dir" && npm sbom --sbom-format cyclonedx --omit dev) > "artifacts/$name-$VERSION.cdx.json"
+          done
+          ls -l artifacts
+      - name: Attest how the tarballs were built
+        if: steps.version.outputs.release == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/*.tgz
       - name: Create the tag and the GitHub release
         if: steps.version.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file release-notes.md
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file release-notes.md artifacts/*
+      # Publishing needs an npm token in the NPM_TOKEN secret. Without one, the release is still made.
+      - name: Publish to npm with provenance
+        if: steps.version.outputs.release == 'true' && env.NPM_TOKEN != ''
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > ~/.npmrc
+          # oafactory-mcp depends on oafactory, so oafactory goes first.
+          npm publish "artifacts/oafactory-$VERSION.tgz" --provenance --access public
+          npm publish "artifacts/oafactory-mcp-$VERSION.tgz" --provenance --access public
