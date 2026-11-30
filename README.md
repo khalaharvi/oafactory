@@ -9,6 +9,7 @@
   <a href="https://github.com/khalaharvi/oafactory/actions/workflows/ci.yml"><img src="https://github.com/khalaharvi/oafactory/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/khalaharvi/oafactory/releases"><img src="https://img.shields.io/github/v/release/khalaharvi/oafactory?color=a84a08&label=release" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-2d6a3a.svg" alt="License: Apache 2.0"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/khalaharvi/oafactory"><img src="https://api.scorecard.dev/projects/github.com/khalaharvi/oafactory/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://www.conventionalcommits.org"><img src="https://img.shields.io/badge/commits-conventional-655c51.svg" alt="Conventional Commits"></a>
 </p>
 
