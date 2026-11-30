@@ -2,7 +2,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { explainReceipt } from './explain.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { Store, type Ledger, type RunRow, type Usage } from './ledger.js';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { EvalReport } from './eval.js';
+import { Store, type Ledger, type ReviewRow, type RunRow, type Usage } from './ledger.js';
+import { TranscriptStore, renderTranscript, type TranscriptRow } from './transcripts.js';
 import { scoreboard, type Scoreboard } from './scoreboard.js';
 import { hasStanding } from './standing.js';
 import type { Tier } from './types.js';
@@ -34,7 +38,7 @@ export interface ReceiptSummary {
   outcome: { result: string; merged_by: string | null; human: string | null; flaky: string[] } | null;
 }
 
-export interface ActiveRun { id: string; repo: string; state: string; change: number | null; attempt: number; started_at: string | null; budget_usd: number; cost_usd: number }
+export interface ActiveRun { id: string; repo: string; state: string; change: number | null; attempt: number; started_at: string | null; budget_usd: number; cost_usd: number; runner_model: string }
 
 export interface RepoSummary {
   repo: string;
@@ -57,18 +61,28 @@ export interface DashboardSource {
   /** Runs from the operational store, including ones that have not reached the Gate yet. */
   runs: () => RunRow[];
   usage: (runId: string) => Usage;
+  /** The review recorded for a change's head commit, if any. */
+  review?: (repo: string, change: number, headSha: string) => ReviewRow | undefined;
+  /** Every model exchange of a run, as the Gateway recorded it. */
+  transcript?: (runId: string) => TranscriptRow[];
+  /** Where `oafactory eval` writes its results. */
+  evalsDir?: string;
   now?: () => Date;
 }
 
 const ACTIVE = new Set(['queued', 'running', 'gated']);
 
 /** Runs from the operational store in the same database file. Read-only. */
-export function sourceFromDb(ledger: Ledger, db: DatabaseSync): DashboardSource {
+export function sourceFromDb(ledger: Ledger, db: DatabaseSync, opts: { evalsDir?: string } = {}): DashboardSource {
   const store = new Store(db);
+  const transcripts = new TranscriptStore(db);
   return {
     ledger,
     runs: () => (db.prepare('SELECT body FROM runs').all() as Array<{ body: string }>).map((r) => JSON.parse(r.body) as RunRow),
     usage: (id) => store.usage(id),
+    review: (repo, change, head) => store.getReview(repo, change, head),
+    transcript: (id) => transcripts.rows(id),
+    evalsDir: opts.evalsDir,
   };
 }
 
@@ -99,7 +113,7 @@ export function dashboardData(src: DashboardSource): DashboardData {
 
   const active: ActiveRun[] = src.runs().filter((r) => ACTIVE.has(r.state)).map((r) => ({
     id: r.id, repo: r.repo, state: r.state, change: r.change, attempt: r.attempt, started_at: r.started_at,
-    budget_usd: r.budget_usd, cost_usd: src.usage(r.id).cost_usd,
+    budget_usd: r.budget_usd, cost_usd: src.usage(r.id).cost_usd, runner_model: r.runner_model,
   })).sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''));
 
   return {
@@ -110,10 +124,72 @@ export function dashboardData(src: DashboardSource): DashboardData {
 }
 
 /** The receipt in plain words, plus the raw statement, for the detail panel. */
-export function receiptDetail(ledger: Ledger, id: string): { id: string; text: string; statement: unknown; signed: boolean } | null {
+export interface ReceiptDetail {
+  id: string;
+  text: string;
+  statement: unknown;
+  signed: boolean;
+  runner: string;
+  runner_model: string;
+  reviewer_model: string;
+  /** The review recorded for the head commit the receipt is about, if any. */
+  review: { verdict: string; comments: string[]; reviewer_model: string } | null;
+  /** How many model exchanges the Gateway recorded for this run. */
+  exchanges: number;
+}
+
+export function receiptDetail(ledger: Ledger, id: string, src?: Pick<DashboardSource, 'review' | 'transcript'>): ReceiptDetail | null {
   const rec = ledger.receipt(id);
   if (!rec) return null;
-  return { id, text: explainReceipt(rec.record.statement, ledger.outcome(id)?.record), statement: rec.record.statement, signed: !!rec.record.signed };
+  const st = rec.record.statement;
+  const p = st.predicate;
+  const head = st.subject[0]?.digest.gitCommit;
+  const r = p.change.number !== null && head && src?.review ? src.review(p.change.repo, p.change.number, head) : undefined;
+  return {
+    id, text: explainReceipt(st, ledger.outcome(id)?.record), statement: st, signed: !!rec.record.signed,
+    runner: p.run.runner, runner_model: p.run.runner_model, reviewer_model: p.run.reviewer_model,
+    review: r ? { verdict: r.verdict, comments: r.comments, reviewer_model: r.reviewer_model } : null,
+    exchanges: src?.transcript ? src.transcript(id).length : 0,
+  };
+}
+
+/** The run's conversation as text, for the transcript panel. */
+export function transcriptText(src: DashboardSource, runId: string): { id: string; exchanges: number; text: string } {
+  const rows = src.transcript ? src.transcript(runId) : [];
+  return { id: runId, exchanges: rows.length, text: renderTranscript(rows, { width: 4000 }) };
+}
+
+export interface EvalRunSummary {
+  file: string;
+  suite: string;
+  started_at: string;
+  trials_per_task: number;
+  tasks: EvalReport['tasks'];
+  pass_pow_k: number;
+  pass_at_k: number;
+  cost_usd: number;
+  flips: EvalReport['flips'] | null;
+  failed: Array<{ task: string; trial: number; failures: string[]; runs: string[] }>;
+}
+
+/** Results files written by `oafactory eval`, newest first. Files that are not eval results are skipped. */
+export async function evalRuns(dir: string | undefined): Promise<EvalRunSummary[]> {
+  if (!dir) return [];
+  let names: string[];
+  try { names = (await readdir(dir)).filter((n) => n.endsWith('.json')); } catch { return []; }
+  const out: EvalRunSummary[] = [];
+  for (const file of names) {
+    try {
+      const r = JSON.parse(await readFile(join(dir, file), 'utf8')) as EvalReport;
+      if (!Array.isArray(r.tasks) || !Array.isArray(r.trials) || typeof r.suite !== 'string') continue;
+      out.push({
+        file, suite: r.suite, started_at: r.started_at, trials_per_task: r.trials_per_task, tasks: r.tasks,
+        pass_pow_k: r.pass_pow_k, pass_at_k: r.pass_at_k, cost_usd: r.cost_usd, flips: r.flips ?? null,
+        failed: r.trials.filter((t) => !t.pass).map((t) => ({ task: t.task, trial: t.trial, failures: t.failures, runs: t.runs })),
+      });
+    } catch { /* not an eval result */ }
+  }
+  return out.sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
 
 export interface DashboardServer { url: string; port: number; close(): Promise<void> }
@@ -152,9 +228,15 @@ function handle(src: DashboardSource, allowed: Set<string>, req: IncomingMessage
     if (path === '/app.js') return send(200, 'text/javascript; charset=utf-8', DASHBOARD_JS);
     if (path === '/app.css') return send(200, 'text/css; charset=utf-8', DASHBOARD_CSS);
     if (path === '/api/data') return send(200, 'application/json', JSON.stringify(dashboardData(src)));
+    if (path === '/api/evals') {
+      evalRuns(src.evalsDir).then((runs) => send(200, 'application/json', JSON.stringify(runs)), (e: Error) => send(500, 'text/plain; charset=utf-8', `could not read the eval results: ${e.message}`));
+      return;
+    }
+    const t = /^\/api\/transcripts\/([^/]+)$/.exec(path);
+    if (t) return send(200, 'application/json', JSON.stringify(transcriptText(src, decodeURIComponent(t[1]!))));
     const m = /^\/api\/receipts\/([^/]+)$/.exec(path);
     if (m) {
-      const detail = receiptDetail(src.ledger, decodeURIComponent(m[1]!));
+      const detail = receiptDetail(src.ledger, decodeURIComponent(m[1]!), src);
       return detail ? send(200, 'application/json', JSON.stringify(detail)) : send(404, 'application/json', JSON.stringify({ error: 'no such receipt' }));
     }
     return send(404, 'text/plain; charset=utf-8', 'not found');

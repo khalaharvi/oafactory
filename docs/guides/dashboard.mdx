@@ -16,13 +16,16 @@ Open the address in a browser. The page refreshes every 15 seconds while it is v
 |---|---|
 | `--ledger <path>` | `$OAFACTORY_LEDGER`, then `~/.oafactory/ledger.db` |
 | `--port <n>` | `4170`. Use `0` for any free port |
+| `--evals <dir>` | `~/.oafactory/evals`, where `oafactory eval` writes its results |
 
 ## What it shows
 
 - **All repositories:** work orders, runs, changes accepted and held, the first-attempt accept rate, what has been spent, and the cost per accepted change.
 - **One card per repository:** which tiers have standing, how many changes are still waiting on the Watcher, and per tier the would-merge, merged, held and reverted counts and the agreement rate.
-- **Runs in progress**, with what each has spent of its budget.
-- **Receipts**, newest first, filterable by repository and decision and searchable. Select one to read it in plain words, the same text as `oafactory explain <receipt-id>`. Each receipt has its own address, such as `http://127.0.0.1:4170/#receipt=<receipt-id>`, so you can bookmark it or send it to someone on the same machine.
+- **Runs in progress**, with the model each is using and what it has spent of its budget.
+- **Receipts**, newest first, filterable by repository and decision and searchable. Alongside the receipt: which agent and model wrote the change, the review the second AI recorded (its verdict, including "could not judge", and its comments, starting with the rubric dimensions it failed), and the run's transcript, which loads only when you ask for it because it holds whatever the agent read. Select one to read it in plain words, the same text as `oafactory explain <receipt-id>`. Each receipt has its own address, such as `http://127.0.0.1:4170/#receipt=<receipt-id>`, so you can bookmark it or send it to someone on the same machine.
+
+- **Evals**, the results `oafactory eval` wrote, newest first: how many tasks passed every trial and at least once, the cost per task, the tasks that changed against a baseline, and the failed trials with the run to read. They are read from `~/.oafactory/evals`; point elsewhere with `--evals <dir>`.
 
 ## It never changes anything
 

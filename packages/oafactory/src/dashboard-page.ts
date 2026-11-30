@@ -65,6 +65,12 @@ export const DASHBOARD_HTML = `<!doctype html>
       <aside id="detail" class="detail" aria-label="Receipt" hidden></aside>
     </div>
   </section>
+
+  <section aria-labelledby="h-evals">
+    <h2 id="h-evals">Evals</h2>
+    <p class="section-lede">Runs of <code>oafactory eval</code>: the factory on a fixed set of tasks, several trials each. Passing every trial is what earns trust.</p>
+    <div id="evals"></div>
+  </section>
 </main>
 <footer class="site-footer">
   <div class="wrap"><p class="muted">Served from this machine on 127.0.0.1. Refreshes every 15 seconds while the page is open.</p></div>
@@ -195,6 +201,26 @@ input::placeholder { color: var(--muted); }
 .paper .tags { display: flex; gap: 6px; margin-bottom: 12px; font-family: var(--sans); }
 .paper pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; }
 
+/* who ran it, the review, and the transcript */
+.facts { margin: 16px 0 0; display: grid; gap: 10px; font-size: 0.9rem; }
+.facts dt { font-size: 0.78rem; color: var(--muted); }
+.facts dd { margin: 2px 0 0; }
+.facts ul { margin: 6px 0 0; padding-left: 1.1rem; color: var(--ink); }
+.facts li + li { margin-top: 4px; }
+.transcript { margin-top: 14px; background: var(--code-bg); color: var(--code-ink); border-radius: 10px; padding: 14px 16px; font: 0.78rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; }
+.detail .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+
+/* evals */
+.eval-runs { display: grid; gap: 12px; }
+.eval { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.eval-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 16px; flex-wrap: wrap; }
+.eval-head h3 { font: 600 1rem/1.3 var(--sans); }
+.eval .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+.eval .table-wrap { background: transparent; }
+.eval ul.failed { margin: 12px 0 0; padding-left: 1.1rem; font-size: 0.88rem; color: var(--muted); }
+.eval ul.failed li + li { margin-top: 4px; }
+.eval ul.failed code { overflow-wrap: anywhere; }
+
 @media (max-width: 960px) { .split.open { grid-template-columns: minmax(0, 1fr); } .detail { position: static; max-height: none; } }
 @media (max-width: 560px) {
   .wrap { padding: 0 16px; }
@@ -298,9 +324,9 @@ export const DASHBOARD_JS = `'use strict';
     var box = clear($('active'));
     if (!runs.length) { box.append(el('div', { class: 'table-wrap' }, [el('p', { class: 'empty', text: 'No run is in progress.' })])); return; }
     box.append(el('div', { class: 'table-wrap' }, [el('table', null, [
-      el('thead', null, [el('tr', null, [th('Run'), th('Repository'), th('State'), th('Change'), th('Started'), th('Spent', 'num')])]),
+      el('thead', null, [el('tr', null, [th('Run'), th('Repository'), th('State'), th('Model'), th('Change'), th('Started'), th('Spent', 'num')])]),
       el('tbody', null, runs.map(function (r) {
-        return el('tr', null, [el('td', { class: 'mono', text: r.id }), el('td', { text: r.repo }), el('td', null, [tag(r.state, 'warn')]),
+        return el('tr', null, [el('td', { class: 'mono', text: r.id }), el('td', { text: r.repo }), el('td', null, [tag(r.state, 'warn')]), el('td', { class: 'mono', text: r.runner_model || '' }),
           el('td', { text: r.change == null ? '' : '#' + r.change }), el('td', { class: 'nowrap', text: when(r.started_at) }),
           el('td', { class: 'num nowrap', text: money(r.cost_usd) + ' of ' + money(r.budget_usd) })]);
       }))])]));
@@ -368,10 +394,86 @@ export const DASHBOARD_JS = `'use strict';
         el('div', { class: 'paper' }, [
           el('div', { class: 'tags' }, [d.signed ? tag('Signed', 'ok') : tag('Unsigned', '')]),
           el('pre', { text: d.text })]),
-        el('div', { class: 'cmds' }, [cmd('oafactory explain ' + id), cmd('oafactory ledger show ' + id, 'the full receipt')]));
+        facts(d),
+        transcriptBlock(id, d.exchanges),
+        el('div', { class: 'cmds' }, [cmd('oafactory explain ' + id), cmd('oafactory transcript ' + id), cmd('oafactory ledger show ' + id, 'the full receipt')]));
     }).catch(function (e) {
       if (state.selected === id) clear(panel).append(el('p', { class: 'problem', text: 'Could not read the receipt: ' + e.message + '.' }));
     });
+  }
+
+  var VERDICT = { approve: ['Approved', 'ok'], request_changes: ['Changes requested', 'stop'], unknown: ['Could not judge', 'warn'] };
+
+  function facts(d) {
+    var review;
+    if (d.review) {
+      var v = VERDICT[d.review.verdict] || [d.review.verdict, ''];
+      review = el('dd', null, [tag(v[0], v[1]), ' by ', el('code', { text: d.review.reviewer_model }),
+        d.review.comments.length ? el('ul', null, d.review.comments.map(function (c) { return el('li', { text: c }); })) : null]);
+    } else {
+      review = el('dd', { class: 'muted', text: 'No review is recorded for this change.' });
+    }
+    return el('dl', { class: 'facts' }, [
+      el('div', null, [el('dt', { text: 'Written by' }), el('dd', null, [d.runner + ' on ', el('code', { text: d.runner_model })])]),
+      el('div', null, [el('dt', { text: 'Review' }), review]),
+    ]);
+  }
+
+  // The transcript holds whatever the agent read, so it loads only when asked for.
+  function transcriptBlock(id, exchanges) {
+    var box = el('div');
+    if (!exchanges) { box.append(el('p', { class: 'muted', text: 'No transcript was recorded for this run.' })); return box; }
+    var btn = el('button', { class: 'btn', type: 'button', text: 'Show the transcript (' + exchanges + ' model exchange' + (exchanges === 1 ? '' : 's') + ')' });
+    btn.addEventListener('click', function () {
+      btn.setAttribute('aria-busy', 'true');
+      fetch('/api/transcripts/' + encodeURIComponent(id)).then(function (r) { if (!r.ok) throw new Error('the dashboard answered ' + r.status); return r.json(); })
+        .then(function (t) { clear(box).append(el('pre', { class: 'transcript', tabindex: '0', 'aria-label': 'Transcript of ' + id, text: t.text })); })
+        .catch(function (e) { clear(box).append(el('p', { class: 'problem', text: 'Could not read the transcript: ' + e.message + '.' })); });
+    });
+    box.append(el('div', { class: 'actions' }, [btn]));
+    return box;
+  }
+
+  function renderEvals(runs) {
+    var box = clear($('evals'));
+    if (!runs.length) {
+      box.append(el('div', { class: 'table-wrap' }, [el('p', { class: 'empty', text: 'No eval has been run on this machine yet.' })]),
+        el('div', { class: 'cmds' }, [cmd('oafactory eval evals/temperature/suite.yaml --trials 3')]));
+      return;
+    }
+    box.append(el('div', { class: 'eval-runs' }, runs.slice(0, 10).map(function (r) {
+      var all = r.tasks.length;
+      var tags = [
+        tag(r.pass_pow_k + ' of ' + all + ' passed every trial', r.pass_pow_k === all ? 'ok' : 'warn'),
+        tag(r.pass_at_k + ' of ' + all + ' passed at least once', r.pass_at_k === all ? 'ok' : 'stop'),
+        tag(r.trials_per_task + ' trial' + (r.trials_per_task === 1 ? '' : 's') + ' each', ''),
+      ];
+      if (r.flips) tags.push(r.flips.length ? tag(r.flips.length + ' changed since the baseline', 'warn') : tag('No change since the baseline', ''));
+      var rows = r.tasks.map(function (t) {
+        return el('tr', null, [el('td', { class: 'mono', text: t.id }), el('td', { class: 'num', text: t.passes + '/' + t.trials }),
+          el('td', null, [t.pass_pow_k ? tag('Every trial', 'ok') : t.pass_at_k ? tag('Sometimes', 'warn') : tag('Never', 'stop')]),
+          el('td', { class: 'num', text: money(t.mean_cost_usd) })]);
+      });
+      var flips = (r.flips || []).map(function (f) { return el('li', null, [el('code', { text: f.id }), f.now ? ' now passes every trial' : ' no longer passes every trial']); });
+      var failed = r.failed.slice(0, 8).map(function (f) {
+        return el('li', null, [el('code', { text: f.task + ' #' + f.trial }), ': ' + f.failures.join('; ') + (f.runs.length ? ' (' : ''), f.runs.length ? el('code', { text: f.runs[f.runs.length - 1] }) : null, f.runs.length ? ')' : '']);
+      });
+      return el('article', { class: 'eval' }, [
+        el('div', { class: 'eval-head' }, [el('h3', { text: r.suite }), el('span', { class: 'muted', text: when(r.started_at) + ', ' + money(r.cost_usd) })]),
+        el('div', { class: 'tags' }, tags),
+        el('div', { class: 'table-wrap' }, [el('table', null, [
+          el('thead', null, [el('tr', null, [th('Task'), th('Passed', 'num'), th('Result'), th('Mean cost', 'num')])]),
+          el('tbody', null, rows)])]),
+        flips.length ? el('ul', { class: 'failed' }, flips) : null,
+        failed.length ? el('ul', { class: 'failed' }, failed) : null,
+      ]);
+    })));
+  }
+
+  function loadEvals() {
+    return fetch('/api/evals').then(function (r) { if (!r.ok) throw new Error('the dashboard answered ' + r.status); return r.json(); })
+      .then(renderEvals)
+      .catch(function (e) { clear($('evals')).append(el('p', { class: 'problem', text: 'Could not read the eval results: ' + e.message + '.' })); });
   }
 
   function renderRepoFilter(repos) {
@@ -392,6 +494,7 @@ export const DASHBOARD_JS = `'use strict';
       $('problem').hidden = true;
       $('updated').textContent = 'Updated ' + when(d.generated_at);
       renderTotals(d.totals); renderRepos(d.repos); renderActive(d.active); renderRepoFilter(d.repos); renderReceipts();
+      loadEvals();
       // A link to one receipt (#receipt=<id>) opens it once, on first load.
       var m = /^#receipt=(.+)$/.exec(location.hash);
       if (m && !state.opened) { state.opened = true; select(decodeURIComponent(m[1])); }
