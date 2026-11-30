@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect } from 'node:net';
 import { modelFamily, resolvedModelName, type GatewayConfig, type GatewayModel } from './config.js';
 import type { Store } from './ledger.js';
+import { splitSystem, type TranscriptSink } from './transcripts.js';
 
 /** Trim trailing slashes without a regular expression: request paths come from the Worker. */
 function trimSlashes(s: string): string {
@@ -52,6 +53,8 @@ export interface GatewayOptions {
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
   log?: (msg: string) => void;
+  /** Records every model exchange per run, outside the Sandbox. */
+  transcripts?: TranscriptSink;
   /** Waits between tries of the Gateway's own completions. Default: 1 and 4 seconds. */
   retryDelaysMs?: number[];
 }
@@ -97,6 +100,17 @@ export class Gateway {
     return (t.input / 1e6) * m.usd_per_mtok.input + (t.output / 1e6) * m.usd_per_mtok.output;
   }
 
+  /** A transcript must never break the run it records. */
+  private transcript(runId: string, source: string, alias: string, m: GatewayModel, body: Record<string, unknown>, status: number, response: string): void {
+    if (!this.opts.transcripts) return;
+    try {
+      const { system, messages } = splitSystem(m.provider, body);
+      this.opts.transcripts.record({ run_id: runId, at: new Date().toISOString(), source, alias, model: resolvedModelName(m), style: m.provider, system, messages, status, response });
+    } catch (e) {
+      this.opts.log?.(`gateway: could not record the transcript for ${runId}: ${(e as Error).message}`);
+    }
+  }
+
   private upstream(m: GatewayModel, path: string, headers: Record<string, string>, body: string) {
     const key = this.env[m.key_env];
     if (!key) throw new Error(`provider key ${m.key_env} is not set in the gateway's environment`);
@@ -134,6 +148,7 @@ export class Gateway {
       if (res.ok || !RETRYABLE.has(res.status) || i === tries - 1) break;
       this.opts.log?.(`gateway: ${alias} returned ${res.status}; trying again`);
     }
+    this.transcript(runId, 'reviewer', alias, m, body, res!.status, text);
     if (!res!.ok) throw new Error(`model request failed (${res!.status}): ${text.slice(0, 300)}`);
     const t = extractUsage(text);
     this.store.addUsage(runId, resolvedModelName(m), t.input, t.output, this.cost(m, t));
@@ -185,6 +200,7 @@ export class Gateway {
       for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) { res.write(chunk); text += decoder.decode(chunk, { stream: true }); }
     }
     res.end();
+    this.transcript(key.run_id, 'worker', alias, m, body, up.status, text);
     if (up.ok) {
       const t = extractUsage(text);
       this.store.addUsage(key.run_id, resolvedModelName(m), t.input, t.output, this.cost(m, t));
