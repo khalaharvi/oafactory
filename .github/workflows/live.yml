@@ -48,6 +48,16 @@ jobs:
           ss -ltnp | grep -E "4143|4144" || true
           cat "$RUNNER_TEMP/gw.log"
           docker network rm oafactory-sandbox >/dev/null || true
+          echo "-- the route conformance takes, from a fresh network:"
+          node --input-type=module -e "
+          const m = await import('./packages/oafactory/dist/sandbox.js');
+          const os = await import('node:os');
+          const r = await m.dockerGatewayRoute({ network: 'oafactory-sandbox' });
+          const ip = (await import('node:child_process')).execFileSync('docker', ['network', 'inspect', 'oafactory-sandbox', '--format', '{{(index .IPAM.Config 0).Gateway}}']).toString().trim();
+          console.log('network gateway', ip, 'listenHost', r.listenHost, 'isLocal', m.isLocalAddress(ip));
+          console.log('interfaces', Object.entries(os.networkInterfaces()).map(([k, v]) => k + '=' + v.map((i) => i.address).join(',')).join(' '));
+          "
+          docker network rm oafactory-sandbox >/dev/null || true
       - name: Probe containment in the Docker sandbox
         env:
           CONFORMANCE_PROVIDER_KEY: sk-conformance-fake-provider-key
