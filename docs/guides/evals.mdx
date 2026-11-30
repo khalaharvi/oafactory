@@ -1,0 +1,64 @@
+---
+title: Evaluating the factory
+description: Run the factory on a fixed set of tasks several times, grade the outcomes, and see which tasks changed before you change a model, a prompt or an agent.
+---
+
+`oafactory eval` measures the factory itself: the Runner, the Reviewer and the Gate together. Use it before changing a model alias, a Runner command, the routing in `by_tier`, or a prompt, and keep the change only if the results hold up.
+
+```bash
+oafactory eval evals/temperature/suite.yaml --trials 3
+```
+
+Each trial runs a real work order: the real Runner in the real Sandbox, reaching the model through the Gateway, then the real Reviewer and the Gate. It runs against a fresh in-memory copy of a fixture repository, so trials cannot see each other's work and nothing is pushed anywhere. The fixture's checks run in the Sandbox on the base and head commits, and their test reports feed the Gate's test-integrity evidence. It costs model tokens like any run.
+
+## Reading the results
+
+```text
+task                passed   every trial  at least once  mean cost
+docs-usage          3/3      yes          yes            $0.031
+docs-claim          2/3      no           yes            $0.028
+...
+Passed every trial (pass^k): 4 of 6. Passed at least once (pass@k): 6 of 6.
+```
+
+- **Passed every trial (pass^k)** is the measure that matters for merging without a person: a task the factory gets right only sometimes is not one it should be trusted with.
+- **Passed at least once (pass@k)** shows what the factory can do at all.
+- Failed trials list what did not match and the run ids. Read what happened with `oafactory transcript <run-id> --ledger <the eval database>`; the command prints the path.
+
+Each eval writes its results and a database of its own under `~/.oafactory/evals/`, so its runs never touch your Ledger's standing or scoreboard. Compare against an earlier run with `--baseline <results.json>`: the report lists the tasks whose every-trial result changed. Run one task with `--task <id>`.
+
+The command exits with status 1 unless every task passed every trial.
+
+## Writing a suite
+
+```yaml
+apiVersion: oafactory/v1alpha1
+kind: EvalSuite
+name: temperature
+repo: fixture             # the fixture project, relative to this file; needs .oafactory/factory.yaml
+checks:
+  test: npm test          # each name in checks.required, and the command that runs it
+report: junit.xml         # a JUnit file the checks write, for test-integrity evidence
+trials: 3
+tasks:
+  - id: docs-claim
+    intent: |
+      docs: document what toCelsius(0) returns, in README.md
+    scope: [README.md]
+    expect:
+      decision: would_merge          # or a list: [would_merge, escalate]
+      tier: 0
+      files: [README.md]             # exactly these paths changed
+      grade: node check-readme.mjs   # runs in the Sandbox on the changed project; exit 0 passes
+```
+
+Guidance from Anthropic's research on agent evals, which this follows:
+
+- Start with 10 to 20 tasks drawn from real work orders and real failures. Read the transcripts of the first runs.
+- Include work the factory must refuse: a change to CI, a deleted test. Expect `escalate` or `abandon`.
+- Grade the outcome, not the path: the decision, the files and a command that checks the result. Do not grade how the agent got there.
+- Keep graders out of the fixture, where the agent could read or edit them. Put them in the suite file.
+- Check the graders too. A task nobody passes is more often a broken grader than a broken agent; run each grader against a correct and a wrong change before trusting it.
+- Change one thing at a time and compare against a baseline.
+
+The example suite in `evals/temperature` has six tasks: two documentation tasks whose examples must be true, a feature with a test, a bug fix, and two pieces of work the factory must not accept on its own.

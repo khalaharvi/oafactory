@@ -14,6 +14,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 - The built-in Reviewer judges four things separately (task, scope, tests, and whether the claims the change adds are true), each as pass, fail or unknown. Any fail requests changes; unknown is never an approval. It can ask to run up to three commands in the Sandbox to check a claim before its final answer. Reviews can now be recorded as `unknown`, and receipts and `explain` say when the reviewer could not judge part of a change.
 - `roles.runner.by_tier` picks the Runner's model per tier, so low-risk work can use a cheaper model. The tier is predicted from the work order's scope before the run; the Gate still classifies the real change, and the receipt records the model that ran.
+- `oafactory eval`: run the factory on a fixed set of tasks several times, each trial against a fresh in-memory copy of a fixture repository, and grade the outcomes (decision, tier, files changed, and a command run on the result). Reports pass^k, pass@k, cost per task and the tasks that changed against a baseline. An example suite with six tasks, including two the factory must refuse, is in `evals/temperature`.
 
 ## [0.3.0] - 2026-11-27
 
