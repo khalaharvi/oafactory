@@ -25,6 +25,8 @@ oafactory <command> [options]
 | `standing` | Show standing and promotion progress per tier |
 | `standing --promote <tier> --confirm <name>` | Promote an eligible tier |
 | `eval <suite.yaml> [--trials <k>] [--task <id,...>] [--baseline <results.json>]` | Run the factory on a fixed set of tasks k times each and grade the outcomes. See [Evaluating the factory](/guides/evals) |
+| `env init` | Write `~/.oafactory/.env`, a private template for every key and token. See [Credentials](/guides/credentials) |
+| `env check [--live] [--repo <owner/name>]` | What is set and where from, without showing values; `--live` tries each credential |
 | `scoreboard [--json]` | Accept rate, cost, escalations, agreement and reverts |
 | `dashboard [--port <n>] [--evals <dir>]` | A read-only [dashboard](/guides/dashboard) of the Ledger on `127.0.0.1` (port 4170) |
 | `ledger export` | Every record as JSON Lines |

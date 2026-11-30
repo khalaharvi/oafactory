@@ -22,6 +22,7 @@ import { scoreboard } from './scoreboard.js';
 import { TranscriptStore, renderTranscript } from './transcripts.js';
 import { parseEvalSuite, renderEvalReport, runEval, type EvalReport } from './eval.js';
 import { serveDashboard, sourceFromDb } from './dashboard.js';
+import { checkEnv, envFilePath, initEnvFile, loadEnvFile, loadProjectEnv, mergeLoads, type LoadResult } from './envfile.js';
 import { hasStanding, promote, promotionStatus } from './standing.js';
 import type { ChangedFile, Tier, WorkOrder } from './types.js';
 import { watch } from './watcher.js';
@@ -70,6 +71,11 @@ Inspect
   eval <suite.yaml> [--trials <k>] [--task <id,...>] [--baseline <results.json>]
                                Run the factory on a fixed set of tasks, k times each, and grade the outcomes
 
+Credentials
+  env init                     Write ~/.oafactory/.env, a private template for every key and token
+  env check [--live] [--repo <owner/name>]
+                               What is set, without showing values; --live tries each one
+
 Common options
   --repo <owner/name>          Default: read from the origin remote
   --host <github|gitlab>       Default: inferred from the remote
@@ -85,6 +91,8 @@ Docs: https://oafactory.org/docs
 `;
 
 type Flags = Record<string, string | boolean | undefined>;
+
+let envLoad: LoadResult & { sources?: Record<string, string> } = { path: '', found: false, loaded: [], shell: [], warnings: [] };
 const out = (s: string) => process.stdout.write(`${s}\n`);
 const err = (s: string) => process.stderr.write(`${s}\n`);
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -372,6 +380,28 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     return 0;
   },
 
+  async env(args, flags) {
+    const path = envFilePath();
+    if (args[0] === 'path') { out(path); return 0; }
+    if (args[0] === 'init') {
+      const r = initEnvFile(path);
+      if (r.created) out(`Wrote ${path} (readable only by you). Fill in the values you have, then run: oafactory env check --live`);
+      else if (r.added.length) out(`${path} already exists. Added ${r.added.length} missing name(s), kept every value: ${r.added.join(', ')}`);
+      else out(`${path} already has every name. Nothing changed.`);
+      return 0;
+    }
+    if (args[0] === 'check') {
+      if (!envLoad.found) out(`No env file found. Create ${path} with: oafactory env init (or copy .env.example to .env in a project where git ignores it)`);
+      else out(`Env files: ${envLoad.path}`);
+      const lines = await checkEnv({ env: process.env, load: envLoad, live: !!flags.live, repo: flags.repo as string | undefined });
+      const mark = { ok: col(32, 'ok     '), missing: col(90, 'not set'), problem: col(31, 'problem'), unchecked: 'set    ' };
+      for (const l of lines) out(`${mark[l.status]}  ${l.name.padEnd(26)} ${l.status === 'missing' ? '' : l.note}`);
+      if (!flags.live) out('\nRun with --live to try each credential against its own service.');
+      return lines.some((l) => l.status === 'problem') ? 1 : 0;
+    }
+    throw new Error('usage: oafactory env init | check [--live] [--repo <owner/name>] | path');
+  },
+
   async scoreboard(_a, flags) {
     const { ledger } = stores(flags);
     const sb = scoreboard(ledger, flags.repo as string | undefined);
@@ -513,6 +543,10 @@ export async function main(argv: string[]): Promise<number> {
     },
   });
   if (values.version) { out(VERSION); return 0; }
+  // Credentials come from the private env file outside every repository; the shell wins over it.
+  // The shell wins; then a project's .env, only when git ignores it; then ~/.oafactory/.env.
+  envLoad = mergeLoads([loadProjectEnv(process.cwd()), loadEnvFile(envFilePath())]);
+  for (const w of envLoad.warnings) err(`${col(33, 'warning:')} ${w}`);
   const [name, ...rest] = positionals;
   if (!name || values.help || name === 'help') { out(HELP); return 0; }
   const cmd = commands[name];
