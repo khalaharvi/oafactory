@@ -56,7 +56,7 @@ It starts in shadow mode: it records what it would have merged while people keep
 </table>
 
 > [!NOTE]
-> **Version 0.1, alpha.** The decision logic, Ledger, Gateway and Harness are covered by the test suite. The Docker sandbox, Sigstore signing and real agent runs have not been exercised against live services yet. Start in shadow mode, and read [Status and limits](docs/reference/status.mdx) first.
+> **Version 0.3, alpha.** Run for real on GitHub with real models and three agents in the Docker sandbox, with Sigstore signing exercised in GitHub Actions and an eval suite that measures the factory itself. Not yet run live: earned-mode merges, the Watcher's revert, GitLab and OpenAI-style models. Start in shadow mode, read [Status and limits](docs/reference/status.mdx) first, and see the [maturity standard](governance/maturity-spec.md) for what is left before 1.0.
 
 ## See it in a minute
 
@@ -198,6 +198,10 @@ To host the docs on Mintlify instead, connect the repository in Mintlify and set
 Contributions are welcome, from people and from agents. Start with [CONTRIBUTING.md](CONTRIBUTING.md); agents should read [AGENTS.md](AGENTS.md). Changes arrive through pull requests with [Conventional Commits](https://www.conventionalcommits.org) titles and merge when CI is green. See the [changelog](CHANGELOG.md) for what has shipped.
 
 Found a way past the Gate? Please report it privately: [SECURITY.md](SECURITY.md).
+
+## Project
+
+How decisions are made and how to become a committer: [GOVERNANCE.md](GOVERNANCE.md). Who maintains it: [MAINTAINERS.md](MAINTAINERS.md). Where it is going: [ROADMAP.md](ROADMAP.md), and the [maturity standard](governance/maturity-spec.md) that defines what "ready" means, requirement by requirement. What it depends on: [governance/dependencies.md](governance/dependencies.md).
 
 ## License
 
