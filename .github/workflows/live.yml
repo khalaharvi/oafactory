@@ -31,6 +31,18 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run build
+      - name: Diagnose (temporary)
+        run: |
+          docker version --format 'docker {{.Server.Version}}'
+          docker network create --internal oafactory-sandbox >/dev/null
+          gw=$(docker network inspect oafactory-sandbox --format '{{(index .IPAM.Config 0).Gateway}}'); echo "gateway ip $gw"
+          ip -4 addr | grep -E "inet " 
+          python3 -m http.server 4142 --bind "$gw" >/dev/null 2>&1 &
+          sleep 1
+          docker run --rm --network oafactory-sandbox node:26-slim node -e "fetch('http://$gw:4142/').then(r=>console.log('container->gateway', r.status)).catch(e=>console.log('container->gateway FAILED', e.cause && (e.cause.code||e.cause.message)))"
+          sudo iptables -S | grep -n -i -E "docker|drop|reject" | head -60
+          sudo iptables -S INPUT; sudo nft list ruleset 2>/dev/null | grep -n -i -E "internal|drop|reject|docker" | head -40
+          docker network rm oafactory-sandbox >/dev/null
       - name: Probe containment in the Docker sandbox
         env:
           CONFORMANCE_PROVIDER_KEY: sk-conformance-fake-provider-key
