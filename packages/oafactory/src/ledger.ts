@@ -141,7 +141,8 @@ export interface RunRow {
 }
 export interface ReviewRow {
   repo: string; change: number; head_sha: string;
-  verdict: 'approve' | 'request_changes';
+  /** unknown: the reviewer could not judge part of the change. Never an approval. */
+  verdict: 'approve' | 'request_changes' | 'unknown';
   comments: string[];
   reviewer: string; reviewer_model: string; reviewer_family: string; runner_family: string;
   fresh_context: boolean;
