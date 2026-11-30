@@ -109,6 +109,7 @@ function evidenceNote(e: Evidence): string {
     const failed = Object.entries(d).filter(([, v]) => v !== 'success').map(([k, v]) => `${k}: ${String(v)}`);
     if (failed.length) return ` (${list(failed)})`;
   }
+  if (e.kind === 'review' && d.verdict === 'unknown') return ' (the second AI could not judge part of the change)';
   if (typeof d.reason === 'string' && !e.met) {
     // Reasons can quote tool errors at length. Keep the first clause; the full text is on the receipt.
     const short = d.reason.split(/[:;]/)[0]!.trim();

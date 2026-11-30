@@ -114,7 +114,18 @@ The task arrives in an environment variable, never spliced into a shell command,
 
 ### Reviewers
 
-`builtin` sends the task, the diff and the base branch's instruction files to the reviewer model through the Gateway and expects a JSON verdict. `command` runs your own reviewer; it must print `{"verdict": "approve" | "request_changes", "comments": []}`. There is no adapter for `pr-agent` yet.
+`builtin` sends the task, the diff and the base branch's instruction files to the reviewer model through the Gateway. The reviewer judges four things separately, each as pass, fail or unknown:
+
+| Dimension | Passes when |
+|---|---|
+| task | The change does what the task asks, completely |
+| scope | It changes only what the task needs, and weakens no check, CI file or test |
+| tests | A behaviour change comes with a new test; existing tests are untouched. Documentation passes |
+| claims | Every factual statement it adds is true: documented return values, examples, comments, numbers |
+
+Any fail requests changes. Unknown, where the reviewer could not judge, is never an approval: the change gets no review evidence. To check a claim it cannot judge from the diff, the reviewer may ask to run up to three commands, such as a documented example, in the Sandbox on the changed checkout, with no credentials and no model access; it then answers again with their output.
+
+`command` runs your own reviewer; it must print `{"verdict": "approve" | "request_changes" | "unknown", "comments": []}`, or the same rubric as JSON: `{"dimensions": {"task": "pass", ...}, "comments": []}`. There is no adapter for `pr-agent` yet.
 
 ## 4. Write a work order
 

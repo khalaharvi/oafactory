@@ -10,6 +10,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Changed
 
 - The built-in Runner follows a start-up and verification routine: it runs the project's tests before changing anything, checks the claims it writes, runs the tests again after its last edit, and reports what it ran in `finish`. A new `search_files` tool returns matching lines instead of whole files. A retry is now told, from the Gate's receipt, which evidence was missing, which checks failed and what the Reviewer asked for.
+### Changed
+
+- The built-in Reviewer judges four things separately (task, scope, tests, and whether the claims the change adds are true), each as pass, fail or unknown. Any fail requests changes; unknown is never an approval. It can ask to run up to three commands in the Sandbox to check a claim before its final answer. Reviews can now be recorded as `unknown`, and receipts and `explain` say when the reviewer could not judge part of a change.
 
 ## [0.3.0] - 2026-11-27
 
