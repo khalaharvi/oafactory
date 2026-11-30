@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- The Gateway records every model exchange of a run, the Runner's and the Reviewer's, outside the Sandbox, and `oafactory transcript <run-id>` shows it as a readable conversation. Only new messages are stored each turn, streamed responses are reassembled, and no key is recorded. `OAFACTORY_TRANSCRIPTS=off` turns it off.
+
 ## [0.3.0] - 2026-11-27
 
 ### Fixed

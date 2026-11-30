@@ -19,6 +19,7 @@ import { ready } from './ready.js';
 import { LocalKeySigner, SigstoreSigner, verifyEnvelope, type Signer } from './receipt.js';
 import { DockerSandbox, LOOPBACK_ROUTE, LocalSandbox, SANDBOX_NETWORK, dockerGatewayRoute, type GatewayRoute, type Sandbox } from './sandbox.js';
 import { scoreboard } from './scoreboard.js';
+import { TranscriptStore, renderTranscript } from './transcripts.js';
 import { hasStanding, promote, promotionStatus } from './standing.js';
 import type { ChangedFile, Tier, WorkOrder } from './types.js';
 import { watch } from './watcher.js';
@@ -58,6 +59,7 @@ Inspect
   scoreboard [--json]          Accept rate, cost, escalations, agreement and reverts
   ledger export                Every record as JSON Lines
   ledger show <receipt-id>     One receipt
+  transcript <run-id> [--json] Every model exchange of a run, recorded by the Gateway
   ledger verify <receipt-id> --key <public.pem>
   keys generate [--out <dir>]  Create a local signing key (evaluation only; use Sigstore to merge)
   conformance [--live]         List the conformance tests; --live probes your Sandbox
@@ -126,7 +128,9 @@ async function signerFrom(flags: Flags): Promise<Signer | undefined> {
 async function loadGateway(flags: Flags, store: Store): Promise<Gateway> {
   const path = (flags['gateway-config'] as string | undefined) ?? process.env.OAFACTORY_GATEWAY_CONFIG ?? join(homedir(), '.oafactory', 'gateway.yaml');
   if (!existsSync(path)) throw new Error(`no Gateway config at ${path}; run \`oafactory gateway init\``);
-  return new Gateway(parseGatewayConfig(await readFile(path, 'utf8')), store, { log: flags.verbose ? err : undefined });
+  // Transcripts go to the same database file as the Ledger. OAFACTORY_TRANSCRIPTS=off turns them off.
+  const transcripts = process.env.OAFACTORY_TRANSCRIPTS === 'off' ? undefined : new TranscriptStore(openDb((flags.ledger as string | undefined) ?? defaultLedgerPath()));
+  return new Gateway(parseGatewayConfig(await readFile(path, 'utf8')), store, { log: flags.verbose ? err : undefined, transcripts });
 }
 
 async function localChanges(base: string): Promise<ChangedFile[]> {
@@ -336,6 +340,16 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
       if (s.eligible) out(`    eligible: oafactory standing --promote ${s.tier} --confirm <your name>`);
     }
     for (const t of [2, 3] as Tier[]) out(`Tier ${t}: always goes to a person${hasStanding(ledger, host.repo, t) ? ' (unexpected standing record)' : ''}`);
+    return 0;
+  },
+
+  async transcript(args, flags) {
+    const id = args[0];
+    if (!id) throw new Error('usage: oafactory transcript <run-id> [--json]   (a run id is a receipt id, such as wo-20261127-162048-1)');
+    const rows = new TranscriptStore(openDb((flags.ledger as string | undefined) ?? defaultLedgerPath())).rows(id);
+    if (flags.json) { out(JSON.stringify(rows, null, 2)); return 0; }
+    if (!rows.length) { out(`No transcript is recorded for ${id}. Transcripts are kept from this version on, unless OAFACTORY_TRANSCRIPTS=off.`); return 1; }
+    out(renderTranscript(rows));
     return 0;
   },
 

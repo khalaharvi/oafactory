@@ -165,3 +165,15 @@ The issue must carry the `oafactory` label, and the Harness checks that whoever 
 3. Otherwise the Harness commits the files, pushes `oafactory/<id>-<attempt>` and opens a pull request.
 4. The Reviewer runs. The Gate waits for checks (30 minutes by default, `--wait` to change) and decides.
 5. If a check failed or the Reviewer asked for changes, another attempt may start from the base branch, up to `max_attempts`. Each attempt is its own run with its own receipt.
+
+## Transcripts
+
+The Gateway records every model exchange of a run, the Runner's and the Reviewer's, in the Ledger's database file. The agent cannot read or change it. Read one with:
+
+```bash
+oafactory transcript wo-20261127-162048-1
+```
+
+Each request stores only the messages that are new since the previous one, so a long run does not repeat its whole conversation on every turn. Streamed responses are stored as received and reassembled when shown. Provider keys and run keys are never recorded. Set `OAFACTORY_TRANSCRIPTS=off` to turn recording off.
+
+Transcripts contain whatever the agent read, including file contents, so treat the database file like the repository itself.
