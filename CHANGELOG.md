@@ -9,7 +9,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - The Gateway records every model exchange of a run, the Runner's and the Reviewer's, outside the Sandbox, and `oafactory transcript <run-id>` shows it as a readable conversation. Only new messages are stored each turn, streamed responses are reassembled, and no key is recorded. `OAFACTORY_TRANSCRIPTS=off` turns it off.
 ### Changed
 
-- The built-in Runner follows a start-up and verification routine: it runs the project's tests before changing anything, checks the claims it writes, runs the tests again after its last edit, and reports what it ran in `finish`. A new `search_files` tool returns matching lines instead of whole files. A retry is now told, from the Gate's receipt, which evidence was missing, which checks failed and what the Reviewer asked for. A Tier 3 change is not retried, since it always goes to a person.
+- The built-in Runner follows a start-up and verification routine: it runs the project's tests before changing anything, checks the claims it writes, runs the tests again after its last edit, and reports what it ran in `finish`. A new `search_files` tool returns matching lines instead of whole files. A retry is now told, from the Gate's receipt, which evidence was missing, which checks failed and what the Reviewer asked for.
 
 ## [0.3.0] - 2026-11-27
 

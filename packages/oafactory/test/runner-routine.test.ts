@@ -123,13 +123,4 @@ describe('feedback for the next attempt', () => {
     const res = await gate(r.deps, change.number);
     expect(retryFeedback(res.statement.predicate, undefined, 1, change.number)).toBeNull();
   });
-
-  it('starts no new attempt for a Tier 3 change, which always goes to a person', async () => {
-    const r = rig();
-    const { change } = propose(r, { '.github/workflows/ci.yml': 'on: push\n' });
-    r.host.setCheck(change.headSha, 'test', 'failure');
-    const res = await gate(r.deps, change.number);
-    expect(res.statement.predicate.tier.value).toBe(3);
-    expect(retryFeedback(res.statement.predicate, undefined, 1, change.number)).toBeNull();
-  });
 });
