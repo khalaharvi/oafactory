@@ -10,3 +10,7 @@ out/
 report/
 *.tsbuildinfo
 next-env.d.ts
+# Credentials are never committed. .env.example is the template to copy.
+.env
+.env.*
+!.env.example

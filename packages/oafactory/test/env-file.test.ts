@@ -12,7 +12,7 @@ describe('the env file template', () => {
     const t = envTemplate();
     for (const v of ENV_VARS) expect(t).toMatch(new RegExp(`^${v.name}=$`, 'm'));
     expect(t).toContain('console.anthropic.com');
-    expect(t).toContain('outside every repository');
+    expect(t).toContain('Never commit it');
   });
 
   it('defaults to ~/.oafactory/.env and can be moved with OAFACTORY_ENV_FILE', () => {

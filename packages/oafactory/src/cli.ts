@@ -22,7 +22,7 @@ import { scoreboard } from './scoreboard.js';
 import { TranscriptStore, renderTranscript } from './transcripts.js';
 import { parseEvalSuite, renderEvalReport, runEval, type EvalReport } from './eval.js';
 import { serveDashboard, sourceFromDb } from './dashboard.js';
-import { checkEnv, envFilePath, initEnvFile, loadEnvFile, type LoadResult } from './envfile.js';
+import { checkEnv, envFilePath, initEnvFile, loadEnvFile, loadProjectEnv, mergeLoads, type LoadResult } from './envfile.js';
 import { hasStanding, promote, promotionStatus } from './standing.js';
 import type { ChangedFile, Tier, WorkOrder } from './types.js';
 import { watch } from './watcher.js';
@@ -92,7 +92,7 @@ Docs: https://oafactory.org/docs
 
 type Flags = Record<string, string | boolean | undefined>;
 
-let envLoad: LoadResult = { path: '', found: false, loaded: [], shell: [], warnings: [] };
+let envLoad: LoadResult & { sources?: Record<string, string> } = { path: '', found: false, loaded: [], shell: [], warnings: [] };
 const out = (s: string) => process.stdout.write(`${s}\n`);
 const err = (s: string) => process.stderr.write(`${s}\n`);
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -391,7 +391,8 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
       return 0;
     }
     if (args[0] === 'check') {
-      if (!envLoad.found) out(`No env file at ${path}. Create one with: oafactory env init`);
+      if (!envLoad.found) out(`No env file found. Create ${path} with: oafactory env init (or copy .env.example to .env in a project where git ignores it)`);
+      else out(`Env files: ${envLoad.path}`);
       const lines = await checkEnv({ env: process.env, load: envLoad, live: !!flags.live, repo: flags.repo as string | undefined });
       const mark = { ok: col(32, 'ok     '), missing: col(90, 'not set'), problem: col(31, 'problem'), unchecked: 'set    ' };
       for (const l of lines) out(`${mark[l.status]}  ${l.name.padEnd(26)} ${l.status === 'missing' ? '' : l.note}`);
@@ -543,7 +544,8 @@ export async function main(argv: string[]): Promise<number> {
   });
   if (values.version) { out(VERSION); return 0; }
   // Credentials come from the private env file outside every repository; the shell wins over it.
-  envLoad = loadEnvFile(envFilePath());
+  // The shell wins; then a project's .env, only when git ignores it; then ~/.oafactory/.env.
+  envLoad = mergeLoads([loadProjectEnv(process.cwd()), loadEnvFile(envFilePath())]);
   for (const w of envLoad.warnings) err(`${col(33, 'warning:')} ${w}`);
   const [name, ...rest] = positionals;
   if (!name || values.help || name === 'help') { out(HELP); return 0; }

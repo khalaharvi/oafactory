@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { parseEnv } from 'node:util';
 import { describeFetchError } from './gateway.js';
 
@@ -61,8 +62,9 @@ export function enclosingRepo(path: string): string | null {
 export function envTemplate(vars: EnvVar[] = ENV_VARS): string {
   const out = [
     '# OAFactory credentials and settings.',
-    '# Keep this file outside every repository and readable only by you (chmod 600).',
-    '# Leave a value empty to skip it. A variable already set in your shell wins over this file.',
+    '# Copy this file to ~/.oafactory/.env, or to .env in a project where git ignores it. Never commit it.',
+    '# Keep it readable only by you (chmod 600). Leave a value empty to skip it.',
+    '# A variable set in your shell wins over a project .env, which wins over ~/.oafactory/.env.',
     '# Check it with: oafactory env check --live',
   ];
   let group = '';
@@ -94,15 +96,50 @@ export function initEnvFile(path: string, vars: EnvVar[] = ENV_VARS): InitResult
 
 export interface LoadResult { path: string; found: boolean; loaded: string[]; shell: string[]; warnings: string[] }
 
+/**
+ * Whether git ignores a path: 'ignored', 'not-ignored' (including a tracked file, which ignore
+ * rules do not cover), or 'no-repo' when the path is not inside a git repository.
+ */
+export function gitIgnoreState(path: string): 'ignored' | 'not-ignored' | 'no-repo' {
+  if (!enclosingRepo(path)) return 'no-repo';
+  const r = spawnSync('git', ['check-ignore', '-q', '--', resolve(path)], { cwd: dirname(resolve(path)), stdio: 'ignore' });
+  return r.status === 0 ? 'ignored' : r.status === 1 ? 'not-ignored' : 'no-repo';
+}
+
+/**
+ * A project's .env, in the directory the command runs in. Loaded only when git ignores it, so a
+ * committed or committable .env is never read: a key there could be pushed, and a .env someone
+ * else committed could change where OAFactory sends things.
+ */
+export function loadProjectEnv(cwd: string, target: NodeJS.ProcessEnv = process.env, ignoreState = gitIgnoreState): LoadResult {
+  const path = join(cwd, '.env');
+  if (!existsSync(path)) return { path, found: false, loaded: [], shell: [], warnings: [] };
+  const state = ignoreState(path);
+  if (state === 'not-ignored') {
+    return { path, found: true, loaded: [], shell: [], warnings: [`${path} was not loaded: git does not ignore it, so it could be committed. Add .env to .gitignore (and check in .env.example instead).`] };
+  }
+  return loadEnvFile(path, target, { insideRepoOk: state === 'ignored' });
+}
+
+/** Several loads, as one: the first file to set a variable is where it came from. */
+export function mergeLoads(loads: LoadResult[]): LoadResult & { sources: Record<string, string> } {
+  const sources: Record<string, string> = {};
+  for (const l of loads) for (const k of l.loaded) sources[k] ??= l.path;
+  return {
+    path: loads.filter((l) => l.found).map((l) => l.path).join(', '), found: loads.some((l) => l.found),
+    loaded: Object.keys(sources), shell: [...new Set(loads.flatMap((l) => l.shell))].filter((k) => !(k in sources)), warnings: loads.flatMap((l) => l.warnings), sources,
+  };
+}
+
 /** Load the file into `target` without overriding anything already set there. */
-export function loadEnvFile(path: string, target: NodeJS.ProcessEnv = process.env): LoadResult {
+export function loadEnvFile(path: string, target: NodeJS.ProcessEnv = process.env, opts: { insideRepoOk?: boolean } = {}): LoadResult {
   const result: LoadResult = { path, found: false, loaded: [], shell: [], warnings: [] };
   if (!existsSync(path)) return result;
   result.found = true;
   if (process.platform !== 'win32' && (statSync(path).mode & 0o077) !== 0) {
     result.warnings.push(`${path} can be read by other users on this machine. Run: chmod 600 ${path}`);
   }
-  const repo = enclosingRepo(path);
+  const repo = opts.insideRepoOk ? null : enclosingRepo(path);
   if (repo) result.warnings.push(`${path} is inside the git repository ${repo}. Keep credentials outside every repository, so they cannot be committed.`);
   let values: Record<string, string>;
   try {
@@ -130,11 +167,11 @@ const ROLE_TOKENS = ['OAFACTORY_HARNESS_TOKEN', 'OAFACTORY_GATE_TOKEN', 'OAFACTO
  * credential is tried against its own service and nowhere else.
  */
 export async function checkEnv(opts: {
-  env: NodeJS.ProcessEnv; load: LoadResult; live?: boolean; repo?: string; fetch?: typeof fetch;
+  env: NodeJS.ProcessEnv; load: LoadResult & { sources?: Record<string, string> }; live?: boolean; repo?: string; fetch?: typeof fetch;
 }): Promise<CheckLine[]> {
   const { env, load } = opts;
   const lines: CheckLine[] = [];
-  const source = (k: string) => (load.loaded.includes(k) ? 'from the env file' : 'from the shell');
+  const source = (k: string) => (load.sources?.[k] ? `from ${load.sources[k]}` : load.loaded.includes(k) ? 'from the env file' : 'from the shell');
   for (const v of ENV_VARS) {
     const value = env[v.name];
     if (!value) { lines.push({ name: v.name, status: 'missing', note: 'not set' }); continue; }
