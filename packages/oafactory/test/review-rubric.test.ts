@@ -79,6 +79,29 @@ describe('the built-in Reviewer checks claims by running them', () => {
   });
 });
 
+describe('a reply the reviewer did not write as JSON', () => {
+  const config = parseFactoryConfig(CONFIG.replace(/reviewer:\s*\{[^}]*\}/, 'reviewer: { use: builtin, model: oafactory/reviewer }'));
+  const input = { intent: 'docs', diff: '+x', baseInstructions: [], runId: 'r1', checkout: '/work' };
+
+  it('gets one repair turn, quoting what could not be read', async () => {
+    const prompts: string[] = [];
+    const replies = ['<invoke/shell> ls -la; cat README.md', rubric(allPass)];
+    const gateway = { complete: async (_a: string, _r: string, _s: string, user: string) => { prompts.push(user); return replies.shift()!; } } as unknown as Gateway;
+    const v = await makeReviewer(config, gateway, {} as Sandbox, () => ({}))(input);
+    expect(v.verdict).toBe('approve');
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('## Your previous reply could not be read\n<invoke/shell> ls -la');
+    expect(prompts[1]).toContain('Put any command you want run in "verify"');
+  });
+
+  it('requests changes when the repair is unreadable too, without asking a third time', async () => {
+    let calls = 0;
+    const gateway = { complete: async () => { calls++; return 'still not json'; } } as unknown as Gateway;
+    expect((await makeReviewer(config, gateway, {} as Sandbox, () => ({}))(input)).comments).toEqual(['The reviewer did not return a readable verdict.']);
+    expect(calls).toBe(2);
+  });
+});
+
 describe('an unknown review at the Gate', () => {
   it('is not review evidence, and the receipt says the second AI could not judge part of it', async () => {
     const r = rig();
