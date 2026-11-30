@@ -31,33 +31,6 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run build
-      - name: Diagnose (temporary)
-        env:
-          CONFORMANCE_PROVIDER_KEY: sk-fake
-        run: |
-          docker network create --internal oafactory-sandbox >/dev/null
-          gw=$(docker network inspect oafactory-sandbox --format '{{(index .IPAM.Config 0).Gateway}}')
-          printf 'models:\n  oafactory/coder: { provider: anthropic, model: x, key_env: CONFORMANCE_PROVIDER_KEY, usd_per_mtok: { input: 1, output: 1 } }\negress: [registry.npmjs.org]\n' > "$RUNNER_TEMP/gw.yaml"
-          OAFACTORY_GATEWAY_CONFIG="$RUNNER_TEMP/gw.yaml" OAFACTORY_LEDGER="$RUNNER_TEMP/l.db" node packages/oafactory/dist/bin.js gateway serve --listen "$gw:4143" > "$RUNNER_TEMP/gw.log" 2>&1 &
-          sleep 3; cat "$RUNNER_TEMP/gw.log"
-          probe='fetch(process.argv[1]).then(r=>console.log(r.status)).catch(e=>console.log("FAILED",(e.cause&&(e.cause.code||e.cause.message))||e.message))'
-          echo "-- no proxy env, node 26:"; docker run --rm --network oafactory-sandbox node:26-slim node -e "$probe" "http://$gw:4143/healthz"
-          echo "-- proxy env, node 26:"; docker run --rm --network oafactory-sandbox -e NODE_USE_ENV_PROXY=1 -e HTTPS_PROXY="http://$gw:4143" -e HTTP_PROXY="http://$gw:4143" -e NO_PROXY="$gw" node:26-slim node -e "$probe" "http://$gw:4143/healthz"
-          echo "-- as the sandbox user:"; docker run --rm --network oafactory-sandbox --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" node:26-slim node -e "$probe" "http://$gw:4143/healthz"
-          echo "-- python on same address, other port:"; (python3 -m http.server 4144 --bind "$gw" >/dev/null 2>&1 &); sleep 1; docker run --rm --network oafactory-sandbox node:26-slim node -e "$probe" "http://$gw:4144/"
-          ss -ltnp | grep -E "4143|4144" || true
-          cat "$RUNNER_TEMP/gw.log"
-          docker network rm oafactory-sandbox >/dev/null || true
-          echo "-- the route conformance takes, from a fresh network:"
-          node --input-type=module -e "
-          const m = await import('./packages/oafactory/dist/sandbox.js');
-          const os = await import('node:os');
-          const r = await m.dockerGatewayRoute({ network: 'oafactory-sandbox' });
-          const ip = (await import('node:child_process')).execFileSync('docker', ['network', 'inspect', 'oafactory-sandbox', '--format', '{{(index .IPAM.Config 0).Gateway}}']).toString().trim();
-          console.log('network gateway', ip, 'listenHost', r.listenHost, 'isLocal', m.isLocalAddress(ip));
-          console.log('interfaces', Object.entries(os.networkInterfaces()).map(([k, v]) => k + '=' + v.map((i) => i.address).join(',')).join(' '));
-          "
-          docker network rm oafactory-sandbox >/dev/null || true
       - name: Probe containment in the Docker sandbox
         env:
           CONFORMANCE_PROVIDER_KEY: sk-conformance-fake-provider-key
