@@ -55,6 +55,7 @@ watch: { window_hours: 168 }
 | `budget.minutes_per_run` | yes | Time ceiling per run |
 | `budget.max_attempts` | yes | Attempts per work order |
 | `roles.runner`, `roles.reviewer` | yes | `use` (the adapter) and `model` (a Gateway alias). `command` when `use: command`. An addition to the spec |
+| `roles.runner.by_tier` | no | A Gateway alias per tier, such as `{ "0": oafactory/small }`, so low-risk work can use a cheaper model. The tier is predicted before the run from the work order's scope: the highest tier a new file anywhere in the scope would get, or the default tier for the whole repository. Tiers without an entry use `model`. The Gate still classifies the real change. An addition to the spec |
 | `tiers.default` | yes | Tier for files no rule matches |
 | `tiers.rules` | no | `paths` and the `tier` they receive. The highest matching tier wins |
 | `tiers.limits` | no | `max_lines` and `max_files` for Tiers 0 and 1 |

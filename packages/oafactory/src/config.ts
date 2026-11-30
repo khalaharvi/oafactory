@@ -19,6 +19,14 @@ const role = z.object({
   /** Extension: shell command used when `use: command`. */
   command: z.string().optional(),
 }).strict();
+/**
+ * Extension: a Runner model alias per tier, chosen before the run from the tier
+ * the work order's scope points to, so low-risk work can use a cheaper model.
+ * The Gate still classifies the actual change; this only picks the model.
+ */
+const runnerRole = role.extend({
+  by_tier: z.object({ '0': z.string().min(1), '1': z.string().min(1), '2': z.string().min(1), '3': z.string().min(1) }).partial().strict().optional(),
+}).strict();
 
 export const DEFAULT_PROMOTE = {
   '0': { after_held: 20, min_agreement: 0.95, max_reverts: 0 },
@@ -41,7 +49,7 @@ export const factorySchema = z.object({
     minutes_per_run: z.number().positive(),
     max_attempts: z.number().int().positive(),
   }).strict(),
-  roles: z.object({ runner: role, reviewer: role }).strict(),
+  roles: z.object({ runner: runnerRole, reviewer: role }).strict(),
   tiers: z.object({
     default: tier,
     rules: z.array(z.object({ paths: paths.min(1), tier }).strict()).default([]),

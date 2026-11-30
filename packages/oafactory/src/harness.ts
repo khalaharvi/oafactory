@@ -12,7 +12,8 @@ import { requiredAt } from './explain.js';
 import type { ReceiptPredicate } from './receipt.js';
 import { makeReviewer, type Reviewer } from './reviewer.js';
 import type { Sandbox } from './sandbox.js';
-import type { WorkOrder } from './types.js';
+import type { ChangedFile, Tier, WorkOrder } from './types.js';
+import { classify } from './classify.js';
 import { API_VERSION } from './config.js';
 import type { Transport } from './workspace.js';
 
@@ -123,12 +124,13 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
   const config = parseFactoryConfig(text);
   const budget = effectiveBudget(config, wo);
   const command = runnerCommand(config);
-  const runner = gateway.describe(config.roles.runner.model);
+  const route = runnerModel(config, wo);
+  const runner = gateway.describe(route.alias);
   const reviewerModel = gateway.describe(config.roles.reviewer.model);
   const builtin = config.roles.runner.use === 'builtin';
   const runnerEnv: Record<string, string> = builtin ? {
     OAFACTORY_AGENT: sandbox.toolPath(deps.agentDir ?? dirname(fileURLToPath(import.meta.url)), AGENT_ENTRY),
-    OAFACTORY_API_STYLE: gateway.model(config.roles.runner.model)!.provider,
+    OAFACTORY_API_STYLE: gateway.model(route.alias)!.provider,
   } : {};
   const reviewer = deps.reviewer ?? makeReviewer(config, gateway, sandbox, (k) => gatewayEnv(deps.gatewayUrl, k));
   if (!sandbox.contained) log('warning: the sandbox is not contained; do not run untrusted work this way');
@@ -159,7 +161,7 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
       store.updateRun(id, { state: 'running', base_sha: baseSha, started_at: now().toISOString() });
       const key = gateway.issueKey(id, budget.usd_per_run);
       const task = feedback ? `${wo.intent}\n\n${feedback}` : wo.intent;
-      log(`run ${id}: ${config.roles.runner.use} on ${runner.resolved}, budget $${budget.usd_per_run} / ${budget.minutes_per_run} min`);
+      log(`run ${id}: ${config.roles.runner.use} on ${runner.resolved}${route.tier !== null ? ` (chosen for tier ${route.tier}, from the work order's scope)` : ''}, budget $${budget.usd_per_run} / ${budget.minutes_per_run} min`);
       const nodeEnv: Record<string, string> = {};
       if (builtin) {
         // Ask the Sandbox which Node it has, and use the permission model where it exists.
@@ -172,7 +174,7 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
       }
       const res = await sandbox.exec(command, {
         cwd: work, timeoutMs: budget.minutes_per_run * 60_000,
-        env: { ...gatewayEnv(deps.gatewayUrl, key), ...runnerEnv, ...nodeEnv, OAFACTORY_TASK: task, OAFACTORY_MODEL: config.roles.runner.model, OAFACTORY_SCOPE: wo.scope.paths.join(':') },
+        env: { ...gatewayEnv(deps.gatewayUrl, key), ...runnerEnv, ...nodeEnv, OAFACTORY_TASK: task, OAFACTORY_MODEL: route.alias, OAFACTORY_SCOPE: wo.scope.paths.join(':') },
       });
       gateway.revoke(id);
       store.updateRun(id, { ended_at: now().toISOString() });
@@ -265,4 +267,31 @@ export function retryFeedback(p: ReceiptPredicate, review: ReviewRow | undefined
   if (changesRequested) out.push(`The reviewer requested changes:\n${(review!.comments.length ? review!.comments : ['(no comments given)']).map((c) => `- ${c}`).join('\n')}`);
   out.push('This attempt starts again from the base branch: nothing from the previous attempt is in the checkout.');
   return out.join('\n\n');
+}
+
+/** A file path that stands for anything a scope entry could hold. */
+function representative(scope: string): string {
+  const path = scope.endsWith('/') ? `${scope}oafactory-expected-file` : scope;
+  return path.split('*').filter((part) => part !== '').join('x') || 'x';
+}
+
+/**
+ * The tier a work order's scope points to: the highest tier a new file
+ * anywhere in its scope would get. A scope of the whole repository is the
+ * config's default tier. This only predicts; the Gate classifies the real change.
+ */
+export function expectedTier(config: FactoryConfig, scopePaths: readonly string[]): Tier {
+  const whole = new Set(['', '.', './', '*', '**', '**/*']);
+  if (!scopePaths.length || scopePaths.some((p) => whole.has(p))) return config.tiers.default;
+  const files: ChangedFile[] = scopePaths.map((p) => ({ path: representative(p), status: 'added', additions: 1, deletions: 0 }));
+  return classify(config, files).tier;
+}
+
+/** The Runner's model alias: by_tier for the expected tier when set, otherwise roles.runner.model. */
+export function runnerModel(config: FactoryConfig, wo: WorkOrder): { alias: string; tier: Tier | null } {
+  const byTier = config.roles.runner.by_tier;
+  if (!byTier) return { alias: config.roles.runner.model, tier: null };
+  const tier = expectedTier(config, wo.scope.paths);
+  const alias = byTier[String(tier) as '0' | '1' | '2' | '3'];
+  return alias ? { alias, tier } : { alias: config.roles.runner.model, tier: null };
 }
