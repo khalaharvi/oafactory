@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConfigError, parseGatewayConfig } from '../src/config.js';
-import { gradeOutcome, ignoreMatcher, loadFixture, parseEvalSuite, renderEvalReport, runEval, summarise, type EvalTask } from '../src/eval.js';
+import { gradeOutcome, ignoreMatcher, loadFixture, parseEvalSuite, renderEvalReport, runEval, summarise, unifiedDiff, type EvalTask } from '../src/eval.js';
 import { Gateway } from '../src/gateway.js';
 import { Ledger, Store, openDb } from '../src/ledger.js';
 import { LocalSandbox } from '../src/sandbox.js';
@@ -45,6 +45,19 @@ describe('the eval suite format', () => {
     const files = await loadFixture(join(SUITE_DIR, 'fixture'));
     expect(Object.keys(files)).toEqual(expect.arrayContaining(['.oafactory/factory.yaml', 'src/temperature.js', 'src/round.js', '.github/workflows/ci.yml']));
     await expect(loadFixture(mkdtempSync(join(tmpdir(), 'oaf-empty-')))).rejects.toThrow(/has no \.oafactory\/factory\.yaml/);
+  });
+
+  it('describes a change as a real unified diff, with paths relative to the project', async () => {
+    const a = mkdtempSync(join(tmpdir(), 'oaf-diff-a-')), b = mkdtempSync(join(tmpdir(), 'oaf-diff-b-'));
+    writeFileSync(join(a, 'x.js'), 'one\ntwo\nthree\n'); writeFileSync(join(b, 'x.js'), 'one\nTWO\nthree\n');
+    writeFileSync(join(a, 'old.md'), 'gone\n'); writeFileSync(join(b, 'new.md'), 'new\n');
+    const diff = await unifiedDiff(a, b);
+    expect(diff).toContain('diff --git a/x.js b/x.js\n');
+    expect(diff).toContain('@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three');
+    expect(diff).toContain('--- a/old.md\n+++ /dev/null');
+    expect(diff).toContain('--- /dev/null\n+++ b/new.md');
+    expect(diff).not.toContain(a.replace(/^\//, ''));
+    expect(diff).not.toContain(b.replace(/^\//, ''));
   });
 
   it('leaves out files the fixture ignores, as a real push would', () => {
@@ -120,10 +133,15 @@ models:
     const server = await gw.listen('127.0.0.1:0');
     closers.push(server.close);
     const logs: string[] = [];
+    const diffs: string[] = [];
     const report = await runEval(s, dir, {
       gateway: gw, gatewayUrl: server.url, sandbox: new LocalSandbox(), ledger: new Ledger(db), store, runTag: 'x',
-      reviewer: async () => ({ verdict: 'approve', comments: [] }), log: (m) => logs.push(m),
+      reviewer: async (input) => { diffs.push(input.diff); return { verdict: 'approve', comments: [] }; }, log: (m) => logs.push(m),
     }, { trials: 2 });
+    // The Reviewer sees what a real pull request would show: only the added lines, in context.
+    expect(diffs[0]).toContain('diff --git a/README.md b/README.md');
+    expect(diffs[0]).toMatch(/\n\+## Usage\n/);
+    expect(diffs[0]).not.toMatch(/\n\+# temperature\n/);
 
     expect(report.tasks).toEqual([
       expect.objectContaining({ id: 'docs-usage', trials: 2, passes: 2, pass_pow_k: true, pass_at_k: true }),

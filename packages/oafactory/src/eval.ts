@@ -5,6 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { API_VERSION, ConfigError } from './config.js';
+import { exec } from './exec.js';
 import type { Gateway } from './gateway.js';
 import type { GateDeps } from './gate.js';
 import { runWorkOrder } from './harness.js';
@@ -103,7 +104,12 @@ export function ignoreMatcher(gitignore: string | undefined): (path: string) => 
   return (path) => res.some((re) => re.test(path));
 }
 
-/** The fake transport publishes every file it finds; a real Git push would leave ignored ones behind. */
+/**
+ * The fake transport publishes every file it finds and describes each changed
+ * file as wholly new. A real push leaves ignored files behind, and the Reviewer
+ * gets a real unified diff. Found by `oafactory eval` itself: reviewers in every
+ * build called the fake diffs malformed and judged files as rewritten.
+ */
 class IgnoringTransport implements Transport {
   private inner: FakeTransport;
   constructor(host: FakeHost, private ignored: (path: string) => boolean) { this.inner = new FakeTransport(host); }
@@ -111,8 +117,23 @@ class IgnoringTransport implements Transport {
   async publish(workdir: string, baseSha: string, branch: string, message: string): Promise<Published | null> {
     const { walk } = await import('./instructions.js');
     for (const p of await walk(workdir)) if (this.ignored(p)) await rm(join(workdir, p), { force: true });
-    return this.inner.publish(workdir, baseSha, branch, message);
+    const pub = await this.inner.publish(workdir, baseSha, branch, message);
+    if (!pub) return null;
+    return { ...pub, diff: await withCheckout(this, baseSha, (base) => unifiedDiff(base, workdir)) };
   }
+}
+
+/** A unified diff between two directories, with paths relative to them, as `git diff` would show a change. */
+export async function unifiedDiff(baseDir: string, headDir: string): Promise<string> {
+  const r = await exec('git', ['diff', '--no-index', '--no-color', '--no-ext-diff', '--', baseDir, headDir], { env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', GIT_CONFIG_NOSYSTEM: '1' } });
+  // Exit status 1 means the directories differ, which is the point.
+  if (r.code > 1) throw new Error(`could not diff the eval checkout: ${r.stderr.trim()}`);
+  const strip = (dir: string) => dir.replace(/^\/+/, '').replace(/\/+$/, '') + '/';
+  let out = r.stdout;
+  for (const [dir, side] of [[baseDir, 'a'], [headDir, 'b'], [baseDir, 'b'], [headDir, 'a']] as const) {
+    out = out.split(`${side}/${strip(dir)}`).join(`${side}/`).split(` ${strip(resolve(dir))}`).join(' ');
+  }
+  return out;
 }
 
 export interface TrialResult {
