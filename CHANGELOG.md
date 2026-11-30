@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux, the Sandbox can reach the Gateway again. OAFactory decided whether the internal network's address was on this machine from Node's interface list, which leaves out a new Docker bridge until a container joins it, so Linux took the Docker Desktop relay path and every run failed to reach the Gateway. It now tries to listen on the address instead. Found by the new Linux CI probe; introduced in 0.3.0.
+
 ### Added
 
 - Eval tasks can expect the Reviewer's verdict with `expect.review`, so a suite can tell a careful reviewer from one that approves anything; the Gate refuses unsafe work either way. The example suite now expects approval for correct work and no approval for the two refusals.
