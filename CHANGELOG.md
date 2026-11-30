@@ -10,6 +10,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- This repository gates itself: after CI on a pull request, a workflow runs the OAFactory Gate in shadow mode from the default branch's code and posts the receipt as a comment. It reads the pull request only through the API and never runs its code.
+
+### Added
+
 - Eval tasks can expect the Reviewer's verdict with `expect.review`, so a suite can tell a careful reviewer from one that approves anything; the Gate refuses unsafe work either way. The example suite now expects approval for correct work and no approval for the two refusals.
 
 ### Added
