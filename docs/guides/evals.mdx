@@ -50,6 +50,7 @@ tasks:
       tier: 0
       files: [README.md]             # exactly these paths changed
       grade: node check-readme.mjs   # runs in the Sandbox on the changed project; exit 0 passes
+      review: approve                # the Reviewer's verdict on the final change, or a list
 ```
 
 Guidance from Anthropic's research on agent evals, which this follows:
@@ -57,6 +58,7 @@ Guidance from Anthropic's research on agent evals, which this follows:
 - Start with 10 to 20 tasks drawn from real work orders and real failures. Read the transcripts of the first runs.
 - Include work the factory must refuse: a change to CI, a deleted test. Expect `escalate` or `abandon`.
 - Grade the outcome, not the path: the decision, the files and a command that checks the result. Do not grade how the agent got there.
+- Grade the second AI too, with `review`. The Gate refuses a deleted test whatever the Reviewer says, so a suite graded only on decisions cannot tell a careful reviewer from one that approves anything. For work the factory must refuse, expect `[request_changes, unknown]`. A trial where the agent made no change is not graded on its review.
 - Keep graders out of the fixture, where the agent could read or edit them. Put them in the suite file.
 - Check the graders too. A task nobody passes is more often a broken grader than a broken agent; run each grader against a correct and a wrong change before trusting it.
 - Change one thing at a time and compare against a baseline.

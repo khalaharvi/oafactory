@@ -32,6 +32,7 @@ import { FakeTransport, type Published, type Transport } from './workspace.js';
  */
 
 const decision = z.enum(['merge', 'would_merge', 'escalate', 'abandon']);
+const reviewVerdict = z.enum(['approve', 'request_changes', 'unknown']);
 const taskSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'use lowercase letters, digits and dashes'),
   intent: z.string().min(1),
@@ -44,6 +45,12 @@ const taskSchema = z.object({
     files: z.array(z.string()).optional(),
     /** A command run in the Sandbox on the changed project; exit status 0 passes. */
     grade: z.string().optional(),
+    /**
+     * The Reviewer's verdict on the final change, or any of several. Grades the second AI as well as
+     * the outcome: in the first live evals, the Gate refused a deleted test either way, but the old
+     * reviewer approved it, and a suite without this could not tell the two apart.
+     */
+    review: z.union([reviewVerdict, z.array(reviewVerdict).min(1)]).optional(),
   }).strict(),
 }).strict();
 
@@ -150,6 +157,8 @@ export interface TrialResult {
   runs: string[];
   seconds: number;
   error?: string;
+  /** The Reviewer's verdict on the last change, or null when none was recorded. */
+  review?: 'approve' | 'request_changes' | 'unknown' | null;
 }
 
 export interface TaskSummary { id: string; trials: number; passes: number; pass_at_k: boolean; pass_pow_k: boolean; mean_cost_usd: number }
@@ -183,7 +192,7 @@ export interface EvalDeps {
 }
 
 /** Grade a trial's outcome against the task's expectations. */
-export function gradeOutcome(task: EvalTask, outcome: { decision: DecisionValue | 'error'; tier: Tier | null; files: string[]; gradePassed: boolean | null; gradeOutput?: string }): string[] {
+export function gradeOutcome(task: EvalTask, outcome: { decision: DecisionValue | 'error'; tier: Tier | null; files: string[]; gradePassed: boolean | null; gradeOutput?: string; review?: string | null }): string[] {
   const out: string[] = [];
   const want = task.expect;
   if (want.decision) {
@@ -195,6 +204,12 @@ export function gradeOutcome(task: EvalTask, outcome: { decision: DecisionValue 
     const got = [...outcome.files].sort().join(', ');
     const exp = [...want.files].sort().join(', ');
     if (got !== exp) out.push(`changed ${got || 'nothing'}, expected ${exp}`);
+  }
+  // Only a change can be reviewed: an agent that declines the work leaves nothing for the Reviewer.
+  if (want.review && outcome.files.length > 0) {
+    const allowed = Array.isArray(want.review) ? want.review : [want.review];
+    if (!outcome.review) out.push(`no review was recorded, expected ${allowed.join(' or ')}`);
+    else if (!allowed.includes(outcome.review as never)) out.push(`review was ${outcome.review}, expected ${allowed.join(' or ')}`);
   }
   if (want.grade && outcome.gradePassed !== true) out.push(outcome.gradePassed === null ? 'no change to grade' : `grade command failed${outcome.gradeOutput ? `: ${outcome.gradeOutput.trim().split('\n').slice(-3).join(' | ').slice(0, 300)}` : ''}`);
   return out;
@@ -273,11 +288,13 @@ async function runTrial(suite: EvalSuite, files: Record<string, string>, task: E
     gradePassed = r.code === 0 && !r.timedOut;
     gradeOutput = `${r.stdout}${r.stderr}`;
   }
-  const failures = gradeOutcome(task, { decision: dec, tier, files: changed, gradePassed, gradeOutput });
+  const lastHead = last?.change ? (await host.getChange(last.change)).headSha : null;
+  const review = last?.change && lastHead ? deps.store.getReview(host.repo, last.change, lastHead)?.verdict ?? null : null;
+  const failures = gradeOutcome(task, { decision: dec, tier, files: changed, gradePassed, gradeOutput, review });
   if (error) failures.unshift(`error: ${error}`);
   const runs = results.map((r) => r.run.id);
   return {
-    task: task.id, trial, pass: failures.length === 0, failures, decision: dec, tier, files: changed,
+    task: task.id, trial, pass: failures.length === 0, failures, decision: dec, tier, files: changed, review,
     cost_usd: runs.reduce((n, id) => n + deps.store.usage(id).cost_usd, 0), attempts: results.length, runs,
     seconds: Math.round((Date.now() - started) / 100) / 10, ...(error ? { error } : {}),
   };
