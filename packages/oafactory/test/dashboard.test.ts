@@ -147,7 +147,7 @@ describe('dashboard page', () => {
 
   it('loads nothing from outside the dashboard and uses no inline script or style', () => {
     expect(DASHBOARD_HTML).not.toMatch(/https?:\/\//);
-    expect(DASHBOARD_HTML).not.toMatch(/<script>|style=/);
+    expect(DASHBOARD_HTML).not.toMatch(/<script[^>]*>\s*[^<\s]|style\s*=/i);
     expect(DASHBOARD_JS).not.toMatch(/\bstyle:/);
   });
 });
