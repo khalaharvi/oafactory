@@ -39,11 +39,14 @@ export const DEFAULT_PROMOTE = {
  */
 const signal = z.object({
   id: z.string().min(1),
-  use: z.enum(['deployment_state', 'http', 'error_rate']),
+  /** `deployment_state`, `http`, `error_rate`, or a signal kind a plugin provides. */
+  use: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/),
   url: z.string().url().optional(),
   expect_status: z.number().int().default(200),
   max: z.number().min(0).optional(),
   window_minutes: z.number().positive().optional(),
+  /** Options for a signal kind a plugin provides. The plugin reads and judges them. */
+  with: z.record(z.unknown()).optional(),
 }).strict().superRefine((s, ctx) => {
   if (s.use === 'http' && !s.url) ctx.addIssue({ code: 'custom', message: 'an http signal needs a url' });
   if (s.use === 'error_rate' && s.max === undefined) ctx.addIssue({ code: 'custom', message: 'an error_rate signal needs max' });

@@ -37,6 +37,7 @@
           "guides/credentials",
           "guides/running-agents",
           "guides/mcp",
+          "guides/plugins",
           "guides/evals",
           "guides/earned-mode",
           "guides/dashboard",

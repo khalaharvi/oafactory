@@ -12,6 +12,7 @@ import type { ReviewRow, RunRow } from './ledger.js';
 import { requiredAt } from './explain.js';
 import type { ReceiptPredicate } from './receipt.js';
 import { makeReviewer, type Reviewer } from './reviewer.js';
+import type { PluginRegistry } from './plugins.js';
 import type { Sandbox } from './sandbox.js';
 import type { ChangedFile, Tier, WorkOrder } from './types.js';
 import { classify } from './classify.js';
@@ -59,11 +60,12 @@ export function nodeOptions(nodeVersion: string, workDir: string, toolsDir: stri
   return ['--permission', '--allow-child-process', '--allow-net', ...paths].join(' ');
 }
 
-export function runnerCommand(config: FactoryConfig): string {
+export function runnerCommand(config: FactoryConfig, plugins?: PluginRegistry): string {
   const role = config.roles.runner;
   if (role.use === 'builtin') return 'node "$OAFACTORY_AGENT"';
-  const cmd = role.use === 'command' ? role.command : RUNNER_COMMANDS[role.use];
-  if (!cmd) throw new Error(`no runner adapter for "${role.use}". Known: builtin, ${Object.keys(RUNNER_COMMANDS).join(', ')}, or "command" with roles.runner.command.`);
+  // Built-in names win: a plugin cannot replace one (the registry refuses it too).
+  const cmd = role.use === 'command' ? role.command : RUNNER_COMMANDS[role.use] ?? plugins?.runner(role.use);
+  if (!cmd) throw new Error(`no runner adapter for "${role.use}". Known: builtin, ${[...Object.keys(RUNNER_COMMANDS), ...(plugins?.names('runners') ?? [])].join(', ')}, or "command" with roles.runner.command. A plugin can add more: --plugin <package>.`);
   return cmd;
 }
 
@@ -98,6 +100,8 @@ export interface HarnessDeps {
   /** Directory holding the compiled built-in Runner. Defaults to this module's directory. */
   agentDir?: string;
   reviewer?: Reviewer;
+  /** Runner and reviewer commands from plugins the operator loaded. */
+  plugins?: PluginRegistry;
   /**
    * Background for the Runner and the Reviewer, from the knowledge graph. Leave it
    * out and each is given exactly the task (and, for the Reviewer, the diff).
@@ -134,7 +138,7 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
   if (text === null) throw new Error(`${CONFIG_PATH} does not exist on ${baseRef}; run \`oafactory init\` first`);
   const config = parseFactoryConfig(text);
   const budget = effectiveBudget(config, wo);
-  const command = runnerCommand(config);
+  const command = runnerCommand(config, deps.plugins);
   const route = runnerModel(config, wo);
   const runner = gateway.describe(route.alias);
   const reviewerModel = gateway.describe(config.roles.reviewer.model);
@@ -144,7 +148,7 @@ export async function runWorkOrder(deps: HarnessDeps, wo: WorkOrder): Promise<At
     OAFACTORY_API_STYLE: gateway.model(route.alias)!.provider,
     ...(builtin ? { OAFACTORY_AGENT: sandbox.toolPath(deps.agentDir ?? dirname(fileURLToPath(import.meta.url)), AGENT_ENTRY) } : {}),
   };
-  const reviewer = deps.reviewer ?? makeReviewer(config, gateway, sandbox, (k) => gatewayEnv(deps.gatewayUrl, k));
+  const reviewer = deps.reviewer ?? makeReviewer(config, gateway, sandbox, (k) => gatewayEnv(deps.gatewayUrl, k), deps.plugins);
   if (!sandbox.contained) log('warning: the sandbox is not contained; do not run untrusted work this way');
 
   // Background is advice. A failure to produce it never stops or changes a run.

@@ -1,0 +1,110 @@
+---
+title: Plugins
+description: Add delivery adapters, signal kinds, runners and reviewers to OAFactory from your own npm package.
+---
+
+A plugin is an npm package that adds names a factory config can use. OAFactory ships with a few of each kind, and a plugin adds more without changing OAFactory itself.
+
+| A plugin can add | The config names it in | It runs |
+|---|---|---|
+| A delivery adapter | `delivery.environments[].observe.use` | In the Watcher's process, with the Watcher's credentials |
+| A signal kind | `delivery.environments[].signals[].use` | In the Watcher's process, with the Watcher's credentials |
+| A runner | `roles.runner.use` | As a shell command in the Sandbox |
+| A reviewer | `roles.reviewer.use` | As a shell command in the Sandbox |
+
+A plugin cannot add a Git host, a Ledger backend, a source of self-raised work, an evidence kind, or anything that changes what the Gate decides. Sources are not built yet.
+
+<Warning>
+A delivery adapter or signal kind is code that runs with the Watcher's credentials. Read a plugin before you load it, and pin its version, as you would any dependency you give a production credential to.
+</Warning>
+
+## Use a plugin
+
+Install it where OAFactory runs, then name it. The list comes from the command line or the environment:
+
+```bash
+npm install oafactory-plugin-example
+oafactory watch --plugin oafactory-plugin-example
+# or
+export OAFACTORY_PLUGINS=oafactory-plugin-example,./plugins/ours.mjs
+oafactory plugins
+```
+
+`oafactory plugins` lists what is loaded and what each plugin adds.
+
+The repository's config names adapters, such as `use: vercel`. It never names plugins. So a change to a repository cannot make the factory load new code: only the person who runs the factory can. If a config names something no loaded plugin provides, `oafactory run` and `oafactory watch` stop with an error that says which name is missing.
+
+## Write a plugin
+
+Export an object as the default export, or as `plugin`.
+
+```js
+// index.mjs
+export default {
+  name: 'oafactory-plugin-example',
+  api: 1,
+
+  delivery: {
+    // observe: { use: my-platform, project: web }
+    'my-platform': (environment, ctx) => ({
+      async listDeployments(env) { /* newest first */ },
+      async getDeployment(env, id) { },
+      async readSignal(env, signal, deployment) { return { value: null, source: 'my-platform' }; },
+      async requestRollback(env, to, reason) { },
+    }),
+  },
+
+  signals: {
+    // signals: [{ id: backlog, use: queue-depth, with: { queue: orders, max: 100 } }]
+    'queue-depth': {
+      async read(signal, deployment, ctx) { return { value: 12, source: 'queue api' }; },
+      judge(signal, reading) { return reading.value <= signal.with.max ? 'healthy' : 'unhealthy'; },
+    },
+  },
+
+  runners: { 'my-agent': 'my-agent --model "$OAFACTORY_MODEL" --task "$OAFACTORY_TASK"' },
+  reviewers: { 'my-reviewer': 'my-review "$OAFACTORY_DIFF_FILE"' },
+};
+```
+
+TypeScript types for all of this are exported from `oafactory`: `Plugin`, `Delivery`, `Deployment`, `SignalKind`, `SignalReading`, `PluginContext`.
+
+### Rules
+
+- `api` is the version of the plugin contract. This OAFactory speaks `1` and refuses any other, so an old plugin fails at once and not halfway through a rollback.
+- Names are lower-case letters, digits, dots, dashes and underscores.
+- A plugin may add names. It may not replace a built-in one, and two loaded plugins may not define the same name. Both are refused when the plugins are loaded.
+- Credentials reach a delivery adapter or signal kind only through `ctx.env`, which is the Watcher's environment. Read your API token from there.
+- A deployment's `state` is `building`, `ready`, `failed` or `rolled_back`.
+- A signal value of `null` means no data. No data is unknown, and unknown is never healthy. If `judge` throws, or returns anything other than `healthy` or `unhealthy`, that is unknown too.
+- A runner or reviewer is a command string. The task, the model and the Gateway address arrive in environment variables, as they do for `use: command`. See [Running agents](/guides/running-agents). The plugin's own code never runs in the Sandbox, and the command gets no Git host token.
+
+### Test a delivery adapter
+
+`checkDelivery` reads an environment through your adapter and returns what is wrong, in words. It only reads; it never requests a rollback.
+
+```js
+import { checkDelivery } from 'oafactory';
+import plugin from './index.mjs';
+
+const adapter = plugin.delivery['my-platform']({ id: 'site', observe: { use: 'my-platform', project: 'web' } }, { env: process.env });
+console.log(await checkDelivery(adapter, 'site')); // [] when it holds up
+```
+
+It checks shape and order. It cannot tell you that a rollback works, so try one against an environment you can afford to break.
+
+## The plugin list
+
+Plugins that people have told us about. Being listed is not an endorsement: nobody here has reviewed their code.
+
+| Plugin | Adds | Maintainer |
+|---|---|---|
+| None yet | | |
+
+To add yours, open a pull request that adds a row to this table in `docs/guides/plugins.mdx`, with a link to the package and its source.
+
+## What is not here yet
+
+- No delivery adapter ships with OAFactory. The `vercel` and `npm` adapters the version 0.2 proposal names are not written.
+- A plugin is loaded by name. Nothing checks its version or its contents against a pinned hash; use your package manager's lockfile for that.
+- Nothing has been published to npm as a plugin, so the path from `npm install` to a loaded plugin has been run only with a local file.

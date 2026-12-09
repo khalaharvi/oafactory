@@ -35,6 +35,8 @@ export interface Delivery {
 }
 
 export type Health = 'healthy' | 'unhealthy' | 'unknown';
+/** How to judge signal kinds the factory does not define, by name. */
+export type SignalJudges = Record<string, { judge(signal: Signal, reading: SignalReading): Health }>;
 
 export interface SignalVerdict { id: string; value: number | null; health: Health; source: string }
 
@@ -42,8 +44,15 @@ export interface SignalVerdict { id: string; value: number | null; health: Healt
  * Judge one reading against the threshold in the base-branch config.
  * "A signal with no data is `unknown`. `unknown` is never healthy."
  */
-export function judgeSignal(signal: Signal, reading: SignalReading): Health {
+export function judgeSignal(signal: Signal, reading: SignalReading, kinds: SignalJudges = {}): Health {
   if (reading.value === null || Number.isNaN(reading.value)) return 'unknown';
+  const kind = kinds[signal.use];
+  if (kind) {
+    // A plugin's answer is used only if it is one of the three. Anything else is no answer.
+    let health: unknown;
+    try { health = kind.judge(signal, reading); } catch { return 'unknown'; }
+    return health === 'healthy' || health === 'unhealthy' ? health : 'unknown';
+  }
   if (signal.use === 'http') return reading.value === signal.expect_status ? 'healthy' : 'unhealthy';
   if (signal.use === 'error_rate') return reading.value <= signal.max! ? 'healthy' : 'unhealthy';
   return 'unknown';
@@ -80,6 +89,8 @@ export interface ObserveInput {
   later: CommitInfo[];
   now: Date;
   windowHours: number;
+  /** Judges for signal kinds that plugins provide. A kind with no judge is never healthy. */
+  signals?: SignalJudges;
 }
 
 /** Steps 1 to 3 of spec v0.2 section 7, for one change and one environment. It changes nothing. */
@@ -107,7 +118,7 @@ export async function observe(i: ObserveInput): Promise<EnvironmentVerdict> {
     let reading: SignalReading;
     // A source that cannot be read has no data. It is not a reason to call the change healthy.
     try { reading = await delivery.readSignal(env.id, s, first); } catch (e) { reading = { value: null, source: `could not be read: ${(e as Error).message}` }; }
-    let health = judgeSignal(s, reading);
+    let health = judgeSignal(s, reading, i.signals);
     const windowMs = (s.window_minutes ?? i.windowHours * 60) * 60_000;
     // "If it is still `unknown` at the end of its window, treat it as unhealthy."
     if (health === 'unknown' && age >= windowMs) { health = 'unhealthy'; reason ??= `signal ${s.id} had no data for its whole window`; }

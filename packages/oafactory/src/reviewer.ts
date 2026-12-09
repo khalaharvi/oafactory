@@ -96,8 +96,10 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[outpu
 
 export type Reviewer = (input: ReviewInput) => Promise<ReviewVerdict>;
 
-export function makeReviewer(config: FactoryConfig, gateway: Gateway, sandbox: Sandbox, gatewayEnv: (key: string) => Record<string, string>): Reviewer {
+export function makeReviewer(config: FactoryConfig, gateway: Gateway, sandbox: Sandbox, gatewayEnv: (key: string) => Record<string, string>, plugins?: { reviewer(name: string): string | undefined }): Reviewer {
   const role = config.roles.reviewer;
+  // A plugin's reviewer is a command, run in the Sandbox exactly as `use: command` is.
+  const command = role.use === 'command' ? role.command : role.use === 'builtin' ? undefined : plugins?.reviewer(role.use);
   if (role.use === 'builtin') {
     // One repair turn when a reply is not the JSON asked for. Found by `oafactory eval`: told it could run
     // commands, a reviewer wrote a made-up tool call instead of filling in "verify".
@@ -119,13 +121,13 @@ export function makeReviewer(config: FactoryConfig, gateway: Gateway, sandbox: S
       return parseVerdict(await ask(input.runId, `${prompt}\n\n## Your first answer\n${first}\n\n## ${FINAL}\n\n${results.join('\n\n')}`));
     };
   }
-  if (role.use === 'command' && role.command) {
+  if (command) {
     return async (input) => {
       if (!input.checkout) throw new Error('command reviewers need a checkout');
       const key = gateway.issueKey(input.runId, Infinity);
-      const r = await sandbox.exec(role.command!, { cwd: input.checkout, timeoutMs: 15 * 60_000, env: { ...gatewayEnv(key), OAFACTORY_MODEL: role.model, OAFACTORY_TASK: input.intent, OAFACTORY_DIFF_FILE: '.oafactory-review.diff', ...(input.context ? { OAFACTORY_CONTEXT: input.context } : {}) } });
+      const r = await sandbox.exec(command, { cwd: input.checkout, timeoutMs: 15 * 60_000, env: { ...gatewayEnv(key), OAFACTORY_MODEL: role.model, OAFACTORY_TASK: input.intent, OAFACTORY_DIFF_FILE: '.oafactory-review.diff', ...(input.context ? { OAFACTORY_CONTEXT: input.context } : {}) } });
       return parseVerdict(r.stdout);
     };
   }
-  throw new Error(`no reviewer adapter for "${role.use}". Set roles.reviewer.use to "builtin", or to "command" with a roles.reviewer.command that prints {"verdict", "comments"} or {"dimensions", "comments"} as JSON.`);
+  throw new Error(`no reviewer adapter for "${role.use}". Set roles.reviewer.use to "builtin", to a reviewer a loaded plugin provides, or to "command" with a roles.reviewer.command that prints {"verdict", "comments"} or {"dimensions", "comments"} as JSON.`);
 }

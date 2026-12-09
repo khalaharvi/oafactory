@@ -1,0 +1,230 @@
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { FactoryConfig } from './config.js';
+import type { Delivery, Deployment, Environment, Health, Signal, SignalReading } from './delivery/index.js';
+
+/** The version of the plugin contract. A plugin states the one it was written for. */
+export const PLUGIN_API = 1;
+
+/** What a plugin's factories are given. Role credentials reach a plugin only through `env`. */
+export interface PluginContext {
+  /** The environment of the role the plugin runs under: the Watcher's, for delivery and signals. */
+  env: NodeJS.ProcessEnv;
+}
+
+/**
+ * A kind of signal a config can name in `signals[].use`. `read` fetches a
+ * value from outside the repository; `judge` compares it with the options in
+ * the base-branch config. A reading of `null` is "no data" and is never healthy.
+ */
+export interface SignalKind {
+  read(signal: Signal, deployment: Deployment, ctx: PluginContext): Promise<SignalReading>;
+  judge(signal: Signal, reading: SignalReading): Health;
+}
+
+/**
+ * What a plugin package exports, as its default export or as `plugin`.
+ *
+ * Delivery adapters and signal kinds run in the Watcher's process with the
+ * Watcher's credentials. Runners and reviewers are shell commands: they run in
+ * the Sandbox like every other agent, and the plugin's own code never does.
+ */
+export interface Plugin {
+  name: string;
+  api: typeof PLUGIN_API;
+  /** Delivery adapters by the name a config gives in `delivery.environments[].observe.use`. */
+  delivery?: Record<string, (environment: Environment, ctx: PluginContext) => Delivery>;
+  /** Signal kinds by the name a config gives in `signals[].use`. */
+  signals?: Record<string, SignalKind>;
+  /** Runner commands by the name a config gives in `roles.runner.use`. The task and model arrive in environment variables. */
+  runners?: Record<string, string>;
+  /** Reviewer commands by the name a config gives in `roles.reviewer.use`. Each prints a verdict as JSON. */
+  reviewers?: Record<string, string>;
+}
+
+type Kind = 'delivery' | 'signals' | 'runners' | 'reviewers';
+const KINDS: Kind[] = ['delivery', 'signals', 'runners', 'reviewers'];
+const LABEL: Record<Kind, string> = { delivery: 'delivery adapter', signals: 'signal kind', runners: 'runner', reviewers: 'reviewer' };
+
+/** Names the factory defines itself. A plugin may add names, never replace these. */
+export const RESERVED: Record<Kind, string[]> = {
+  delivery: [],
+  signals: ['deployment_state', 'http', 'error_rate'],
+  runners: ['builtin', 'command', 'mini-swe-agent', 'claude-code', 'pi', 'codex'],
+  reviewers: ['builtin', 'command'],
+};
+
+export class PluginError extends Error {}
+
+/** Everything the loaded plugins provide, with the plugin each name came from. */
+export class PluginRegistry {
+  readonly plugins: Plugin[] = [];
+  private owner = new Map<string, string>();
+
+  constructor(plugins: Plugin[] = []) { for (const p of plugins) this.add(p); }
+
+  add(plugin: Plugin): void {
+    checkShape(plugin, plugin?.name ?? 'a plugin');
+    if (this.plugins.some((p) => p.name === plugin.name)) throw new PluginError(`plugin "${plugin.name}" is listed twice. Remove one.`);
+    // Check everything before adding anything, so a refused plugin leaves no trace.
+    for (const kind of KINDS) for (const name of Object.keys(plugin[kind] ?? {})) {
+      if (RESERVED[kind].includes(name)) throw new PluginError(`plugin "${plugin.name}" defines the ${LABEL[kind]} "${name}", which is built in. A plugin may add names, not replace them; rename it in the plugin.`);
+      const other = this.owner.get(`${kind}/${name}`);
+      if (other) throw new PluginError(`plugins "${other}" and "${plugin.name}" both define the ${LABEL[kind]} "${name}". Load only one of them.`);
+    }
+    for (const kind of KINDS) for (const name of Object.keys(plugin[kind] ?? {})) this.owner.set(`${kind}/${name}`, plugin.name);
+    this.plugins.push(plugin);
+  }
+
+  private find<K extends Kind>(kind: K, name: string): NonNullable<Plugin[K]>[string] | undefined {
+    const owner = this.owner.get(`${kind}/${name}`);
+    const table = this.plugins.find((p) => p.name === owner)?.[kind] as Record<string, NonNullable<Plugin[K]>[string]> | undefined;
+    return table?.[name];
+  }
+  names(kind: Kind): string[] { return [...this.owner.keys()].filter((k) => k.startsWith(`${kind}/`)).map((k) => k.slice(kind.length + 1)).sort(); }
+  ownerOf(kind: Kind, name: string): string | undefined { return this.owner.get(`${kind}/${name}`); }
+
+  delivery(name: string) { return this.find('delivery', name); }
+  signal(name: string) { return this.find('signals', name); }
+  runner(name: string) { return this.find('runners', name); }
+  reviewer(name: string) { return this.find('reviewers', name); }
+}
+
+function checkShape(p: unknown, from: string): asserts p is Plugin {
+  const fail = (why: string): never => { throw new PluginError(`${from} is not a usable OAFactory plugin: ${why}`); };
+  if (!p || typeof p !== 'object') fail('it must export an object as its default export or as `plugin`');
+  const plugin = p as Record<string, unknown>;
+  if (typeof plugin.name !== 'string' || !plugin.name) fail('it has no `name`');
+  if (plugin.api !== PLUGIN_API) fail(`it was written for plugin API ${String(plugin.api)}, and this OAFactory speaks ${PLUGIN_API}. Install a matching version of the plugin`);
+  for (const kind of KINDS) {
+    const table = plugin[kind];
+    if (table === undefined) continue;
+    if (!table || typeof table !== 'object') fail(`\`${kind}\` must be an object of names`);
+    for (const [name, v] of Object.entries(table as Record<string, unknown>)) {
+      if (!/^[a-z0-9][a-z0-9._-]*$/.test(name)) fail(`the ${LABEL[kind]} name "${name}" must be lower-case letters, digits, dots, dashes or underscores`);
+      if (kind === 'delivery' && typeof v !== 'function') fail(`delivery adapter "${name}" must be a function that returns a Delivery`);
+      if (kind === 'signals' && (typeof (v as SignalKind)?.read !== 'function' || typeof (v as SignalKind)?.judge !== 'function')) fail(`signal kind "${name}" needs \`read\` and \`judge\``);
+      if ((kind === 'runners' || kind === 'reviewers') && (typeof v !== 'string' || !v.trim())) fail(`${LABEL[kind]} "${name}" must be a shell command`);
+    }
+  }
+  const unknown = Object.keys(plugin).filter((k) => k !== 'name' && k !== 'api' && !KINDS.includes(k as Kind));
+  if (unknown.length) fail(`it has parts this OAFactory does not know: ${unknown.join(', ')}`);
+}
+
+export interface LoadOptions {
+  /** Directory that bare package names and relative paths are resolved from. Defaults to the working directory. */
+  cwd?: string;
+  /** Replaces `import()`. For tests. */
+  importer?: (specifier: string) => Promise<unknown>;
+}
+
+/** Where a plugin named on the command line is loaded from: a path, or a package installed under `cwd`. */
+export function resolvePlugin(spec: string, cwd: string): string {
+  // A path, whether or not it starts with a dot: `plugins/mine.mjs` is a file if one is there.
+  if (spec.startsWith('.') || isAbsolute(spec) || (/\.[cm]?js$/.test(spec) && existsSync(resolve(cwd, spec)))) return pathToFileURL(resolve(cwd, spec)).href;
+  try { return pathToFileURL(createRequire(join(cwd, 'noop.js')).resolve(spec)).href; } catch { return spec; }
+}
+
+/**
+ * Load the plugins the operator named. The list comes from the command line or
+ * the environment, never from the repository: a change to a repository cannot
+ * make the factory load new code.
+ */
+export async function loadPlugins(specs: string[], opts: LoadOptions = {}): Promise<PluginRegistry> {
+  const cwd = opts.cwd ?? process.cwd();
+  const importer = opts.importer ?? ((s: string) => import(s));
+  const registry = new PluginRegistry();
+  for (const spec of specs.map((s) => s.trim()).filter(Boolean)) {
+    let mod: Record<string, unknown>;
+    try { mod = (await importer(resolvePlugin(spec, cwd))) as Record<string, unknown>; }
+    catch (e) { throw new PluginError(`could not load the plugin "${spec}": ${(e as Error).message}. Install it where OAFactory runs (npm install ${spec}), or give a path to it.`); }
+    const plugin = mod?.plugin ?? mod?.default;
+    checkShape(plugin, `"${spec}"`);
+    registry.add(plugin);
+  }
+  return registry;
+}
+
+/** The plugin list from `--plugin a,b` and `OAFACTORY_PLUGINS`. */
+export function pluginSpecs(flag: string | boolean | undefined, env: NodeJS.ProcessEnv): string[] {
+  const all = [typeof flag === 'string' ? flag : '', env.OAFACTORY_PLUGINS ?? ''].join(',');
+  return [...new Set(all.split(',').map((s) => s.trim()).filter(Boolean))];
+}
+
+/**
+ * What a config names that nothing provides. Checked before work starts, so a
+ * missing plugin is an error at once and never a change wrongly called healthy.
+ */
+export function missingFromConfig(config: FactoryConfig, registry: PluginRegistry, parts: Kind[] = KINDS): string[] {
+  const out: string[] = [];
+  const need = (kind: Kind, name: string, where: string) => {
+    if (!parts.includes(kind) || RESERVED[kind].includes(name) || registry.ownerOf(kind, name)) return;
+    const known = [...RESERVED[kind], ...registry.names(kind)];
+    out.push(`${where} names the ${LABEL[kind]} "${name}", and nothing provides it. Known: ${known.join(', ') || 'none'}. Load a plugin that does with --plugin <package> or OAFACTORY_PLUGINS.`);
+  };
+  need('runners', config.roles.runner.use, 'roles.runner.use');
+  need('reviewers', config.roles.reviewer.use, 'roles.reviewer.use');
+  for (const e of config.delivery?.environments ?? []) {
+    need('delivery', e.observe.use, `delivery environment "${e.id}"`);
+    for (const s of e.signals) need('signals', s.use, `signal "${s.id}" of environment "${e.id}"`);
+  }
+  return out;
+}
+
+/**
+ * One Delivery for a whole config: each environment is served by the adapter
+ * its `observe.use` names, and each plugin signal kind by the plugin that defines it.
+ */
+export function deliveryFromPlugins(config: FactoryConfig, registry: PluginRegistry, ctx: PluginContext): Delivery {
+  const missing = missingFromConfig(config, registry, ['delivery', 'signals']);
+  if (missing.length) throw new PluginError(missing.join('\n'));
+  const adapters = new Map<string, Delivery>();
+  const environments = new Map((config.delivery?.environments ?? []).map((e) => [e.id, e]));
+  const forEnv = (id: string): Delivery => {
+    const environment = environments.get(id);
+    if (!environment) throw new PluginError(`the config has no delivery environment "${id}"`);
+    let a = adapters.get(id);
+    if (!a) { a = registry.delivery(environment.observe.use)!(environment, ctx); adapters.set(id, a); }
+    return a;
+  };
+  return {
+    listDeployments: (env) => forEnv(env).listDeployments(env),
+    getDeployment: (env, id) => forEnv(env).getDeployment(env, id),
+    requestRollback: (env, to, reason) => forEnv(env).requestRollback(env, to, reason),
+    readSignal: (env, signal, deployment) => {
+      const kind = registry.signal(signal.use);
+      return kind ? kind.read(signal, deployment, ctx) : forEnv(env).readSignal(env, signal, deployment);
+    },
+  };
+}
+
+/**
+ * Checks any Delivery adapter should pass against a real or test environment.
+ * It only reads. Returns what is wrong, in words; an empty list means it held up.
+ */
+export async function checkDelivery(delivery: Delivery, environment: string): Promise<string[]> {
+  const problems: string[] = [];
+  let list: Deployment[];
+  try { list = await delivery.listDeployments(environment); } catch (e) { return [`listDeployments failed: ${(e as Error).message}`]; }
+  if (!Array.isArray(list)) return ['listDeployments must return an array'];
+  const states = ['building', 'ready', 'failed', 'rolled_back'];
+  for (const [i, d] of list.entries()) {
+    const at = `deployment ${d?.id ?? `at position ${i}`}`;
+    if (typeof d?.id !== 'string' || !d.id) { problems.push(`${at}: needs an id`); continue; }
+    if (typeof d.commit !== 'string' || !d.commit) problems.push(`${at}: needs the commit it deployed`);
+    if (!states.includes(d.state)) problems.push(`${at}: state "${d.state}" must be one of ${states.join(', ')}`);
+    if (Number.isNaN(Date.parse(d.created_at))) problems.push(`${at}: created_at must be a date`);
+    if (d.environment !== environment) problems.push(`${at}: environment is "${d.environment}", expected "${environment}"`);
+    if (i > 0 && Date.parse(list[i - 1]!.created_at) < Date.parse(d.created_at)) problems.push(`${at}: listDeployments must return the newest first`);
+  }
+  if (new Set(list.map((d) => d.id)).size !== list.length) problems.push('deployment ids must be unique');
+  if (list[0] && !problems.length) {
+    try {
+      const one = await delivery.getDeployment(environment, list[0].id);
+      if (one.id !== list[0].id || one.commit !== list[0].commit) problems.push('getDeployment disagrees with listDeployments about the newest deployment');
+    } catch (e) { problems.push(`getDeployment failed for a deployment that listDeployments returned: ${(e as Error).message}`); }
+  }
+  return problems;
+}
