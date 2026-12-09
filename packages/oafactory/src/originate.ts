@@ -1,0 +1,314 @@
+import { createHash } from 'node:crypto';
+import { API_VERSION, CONFIG_PATH, parseFactoryConfig, type FactoryConfig } from './config.js';
+import type { Host } from './host/types.js';
+import type { AuthorizationRecord, Ledger, OriginationRecord, ReceiptRecord, Stored } from './ledger.js';
+import { matchesPattern } from './paths.js';
+import type { ReceiptPredicate } from './receipt.js';
+import type { WorkOrder } from './types.js';
+
+export type Source = FactoryConfig['sources'][number];
+
+/** The label on every issue the factory opens. It is not the work label, and the factory never applies that one. */
+export const PROPOSAL_LABEL = 'oafactory-proposal';
+const WORK_LABEL = 'oafactory';
+
+const DAY = 86_400_000;
+
+// --- Authorization (spec v0.2 section 4) ---
+
+/** A fingerprint of a source's config entry. "An authorization MUST lapse when the source's entry in the config changes." */
+export function entryFingerprint(source: Source): string {
+  const sorted = (v: unknown): unknown => (Array.isArray(v) ? v.map(sorted)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, sorted(x)])) : v);
+  return createHash('sha256').update(JSON.stringify(sorted(source))).digest('hex').slice(0, 16);
+}
+
+const isEverything = (p: string) => p !== '' && [...p].every((c) => c === '*');
+const probe = (p: string) => (p.endsWith('/') ? `${p}x` : p.replaceAll('*', 'x'));
+const overlaps = (a: string, b: string) => isEverything(a) || isEverything(b) || matchesPattern(a, probe(b)) || matchesPattern(b, probe(a));
+
+/** "A source's `scope` MUST NOT include a path that matches `protected`." Returns the offending scope paths. */
+export function protectedInScope(config: FactoryConfig, source: Source): string[] {
+  return source.scope.paths.filter((s) => config.protected.some((p) => overlaps(s, p)));
+}
+
+export interface SourceStatus {
+  id: string;
+  on: Source['on'];
+  authorized: boolean;
+  /** Why it may not raise work, when it may not. */
+  reason?: string;
+  /** The Ledger record that authorizes it now. */
+  record?: Stored<AuthorizationRecord>;
+  expires?: string;
+  raised_today: number;
+  usd_this_week: number;
+}
+
+function current(ledger: Ledger, config: FactoryConfig, repo: string, source: Source, now: Date): { record?: Stored<AuthorizationRecord>; reason?: string } {
+  const bad = protectedInScope(config, source);
+  if (bad.length) return { reason: `its scope includes protected paths (${bad.join(', ')}); a source may not work there` };
+  const last = ledger.authorizations(repo).filter((a) => a.record.source === source.id).at(-1);
+  if (!last) return { reason: 'no person has authorized it' };
+  if (last.record.action === 'revoke') return { reason: `${last.record.by} revoked it` };
+  if (last.record.action === 'lapse') return { reason: `its authorization lapsed: ${last.record.reason ?? 'no reason recorded'}` };
+  if (last.record.entry !== entryFingerprint(source)) return { reason: 'its config entry changed since it was authorized' };
+  if (now.getTime() - Date.parse(last.record.at) >= source.review_days * DAY) return { reason: `its authorization is older than ${source.review_days} days` };
+  return { record: last };
+}
+
+/** Receipts of runs whose work order this source raised. */
+function receiptsOf(ledger: Ledger, repo: string, sourceId: string): Array<Stored<ReceiptRecord>> {
+  const ids = new Set(ledger.originations(repo).filter((o) => o.record.source === sourceId && o.record.work_order).map((o) => o.record.work_order));
+  return ledger.receipts(repo).filter((r) => r.record.statement.predicate.work_order !== null && ids.has(r.record.statement.predicate.work_order));
+}
+
+export function sourceStatus(ledger: Ledger, config: FactoryConfig, repo: string, now: Date): SourceStatus[] {
+  return config.sources.map((source) => {
+    const c = current(ledger, config, repo, source, now);
+    const raised = ledger.originations(repo).filter((o) => o.record.source === source.id && o.record.action === 'raised');
+    return {
+      id: source.id, on: source.on, authorized: !!c.record, ...(c.reason ? { reason: c.reason } : {}),
+      ...(c.record ? { record: c.record, expires: new Date(Date.parse(c.record.record.at) + source.review_days * DAY).toISOString() } : {}),
+      raised_today: raised.filter((o) => now.getTime() - Date.parse(o.record.at) < DAY).length,
+      usd_this_week: receiptsOf(ledger, repo, source.id).filter((r) => now.getTime() - Date.parse(r.record.statement.predicate.issued_at) < 7 * DAY)
+        .reduce((n, r) => n + r.record.statement.predicate.run.cost_usd, 0),
+    };
+  });
+}
+
+function findSource(config: FactoryConfig, id: string): Source {
+  const s = config.sources.find((x) => x.id === id);
+  if (!s) throw new Error(`the config has no source "${id}". Sources: ${config.sources.map((x) => x.id).join(', ') || 'none'}.`);
+  return s;
+}
+
+/** A person authorizes a source. "A person authorizes a source once, not each work order." */
+export function authorizeSource(ledger: Ledger, config: FactoryConfig, repo: string, id: string, by: string, configCommit: string, at: Date): string {
+  const source = findSource(config, id);
+  if (!by.trim()) throw new Error('a person must authorize a source: pass --confirm <name>');
+  const bad = protectedInScope(config, source);
+  // C4.4: a source whose scope includes a protected path is refused.
+  if (bad.length) throw new Error(`source "${id}" cannot be authorized: its scope includes protected paths (${bad.join(', ')}). Narrow the scope in ${CONFIG_PATH}; work there needs a person each time.`);
+  return ledger.writeAuthorization({ repo, source: id, action: 'authorize', by: by.trim(), config_commit: configCommit, entry: entryFingerprint(source), at: at.toISOString() });
+}
+
+export function revokeSource(ledger: Ledger, config: FactoryConfig, repo: string, id: string, by: string, configCommit: string, at: Date, reason?: string): string {
+  const source = findSource(config, id);
+  if (!by.trim()) throw new Error('a person must revoke a source: pass --confirm <name>');
+  return ledger.writeAuthorization({ repo, source: id, action: 'revoke', by: by.trim(), config_commit: configCommit, entry: entryFingerprint(source), ...(reason ? { reason } : {}), at: at.toISOString() });
+}
+
+/** What the receipt says about who asked for the change (spec v0.2 section 10). */
+export function receiptOrigin(ledger: Ledger, repo: string, wo: WorkOrder | undefined): Pick<ReceiptPredicate, 'origin' | 'authorization'> {
+  if (!wo) return {};
+  if (!wo.origin) return { origin: { kind: 'person', requested_by: wo.requested_by } };
+  // Only an origination the Ledger holds counts: a work order that merely claims a source is not one.
+  const raised = ledger.originations(repo).find((o) => o.record.work_order === wo.id && o.record.source === wo.origin!.source && o.record.action === 'raised');
+  if (!raised) return { origin: { kind: 'person', requested_by: wo.requested_by } };
+  const auth = ledger.authorizations(repo).filter((a) => a.record.source === wo.origin!.source && a.record.action === 'authorize' && a.seq < raised.seq).at(-1);
+  return {
+    origin: { kind: 'source', source: wo.origin.source, trigger: raised.record.trigger },
+    ...(auth ? { authorization: { record: auth.id, by: auth.record.by, at: auth.record.at } } : {}),
+  };
+}
+
+// --- Triggers ---
+
+/** A fact the Originator read from its source. Every field is checked against a pattern for its kind. */
+export interface Trigger {
+  on: Source['on'];
+  key: string;
+  fields: Record<string, string | number>;
+  /** Set when the work may not be started by the factory, whatever source covers it. */
+  proposeBecause?: string;
+  /** True when the proposal is about a protected path, and so is rate-limited. */
+  protected?: boolean;
+}
+
+const PATTERNS: Record<string, RegExp> = {
+  check: /^[A-Za-z0-9][A-Za-z0-9 ._\/()+:-]{0,99}$/,
+  commit: /^[0-9a-f]{7,64}$/,
+  receipt: /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/,
+};
+/** "Each field MUST be checked against a pattern for its kind." A field that does not match makes the trigger unusable. */
+export function validFields(fields: Record<string, string | number>): boolean {
+  return Object.entries(fields).every(([k, v]) => (typeof v === 'number' ? Number.isInteger(v) && v >= 0 : PATTERNS[k]?.test(v) === true));
+}
+
+/**
+ * "The work order's `intent` is fixed wording per trigger kind, with named
+ * fields filled from the trigger." Nothing else is ever put in an intent: no
+ * log output, no error message, no commit message, no issue text.
+ */
+export function intentFor(t: Trigger): string {
+  const f = t.fields;
+  switch (t.on) {
+    case 'check_failed': return `Fix the failing check "${f.check}"\n\nThe required check "${f.check}" failed on the default branch at commit ${f.commit}. Find the cause by running the project's checks, and fix it. Do not edit, skip or delete an existing test to make the check pass.`;
+    case 'check_flaky': return `Make the check "${f.check}" reliable\n\nThe required check "${f.check}" has failed and then passed on rerun ${f.count} times. Find what makes it unreliable and fix that. Do not skip the test or add a retry around it.`;
+    case 'revert_followup': return `Redo change #${f.change} so that it passes\n\nChange #${f.change} (receipt ${f.receipt}) was merged and then reverted. Make the change again in a way that does not fail, and add a test that would have caught the failure.`;
+    case 'rollback_followup': return `Redo change #${f.change} so that it can be delivered\n\nChange #${f.change} (receipt ${f.receipt}) was merged, delivered and rolled back. Make the change again in a way that stays healthy when delivered, and add a test that would have caught the failure.`;
+  }
+}
+
+async function triggers(host: Host, ledger: Ledger, config: FactoryConfig): Promise<Trigger[]> {
+  const out: Trigger[] = [];
+  const branch = await host.defaultBranch();
+  const head = (await host.getCommit(branch)).sha;
+  // "It MUST read the fact from its source itself": check results come from the host, for the commit the host says is the head.
+  const checks = new Map((await host.listChecks(head)).map((c) => [c.name, c]));
+  for (const name of config.checks.required) {
+    if (checks.get(name)?.conclusion === 'failure') out.push({ on: 'check_failed', key: `check_failed:${name}:${head}`, fields: { check: name, commit: head } });
+  }
+
+  const receipts = new Map(ledger.receipts(host.repo).map((r) => [r.record.statement.predicate.id, r.record.statement.predicate]));
+  const flaky = new Map<string, number>();
+  for (const o of ledger.outcomes(host.repo)) {
+    for (const name of o.record.flaky) {
+      const n = (flaky.get(name) ?? 0) + 1;
+      flaky.set(name, n);
+      // "The Watcher recorded the same flaky check 3 times": once at the third, again at the sixth.
+      if (n % 3 === 0) out.push({ on: 'check_flaky', key: `check_flaky:${name}:${n}`, fields: { check: name, count: n } });
+    }
+    const undone = o.record.result === 'reverted' ? 'revert_followup' : o.record.result === 'rolled_back' ? 'rollback_followup' : null;
+    if (!undone || o.record.merged_by !== 'factory' || o.record.change === null) continue;
+    const p = receipts.get(o.record.receipt_id);
+    const t: Trigger = { on: undone, key: `${undone}:${o.record.receipt_id}`, fields: { change: o.record.change, receipt: o.record.receipt_id } };
+    // C4.5: work that needs a protected path produces a proposal, not a work order.
+    if (p?.tier.value === 3) { t.proposeBecause = 'the change that was undone touched a protected path, so redoing it needs a person'; t.protected = true; }
+    // C4.8: "They MUST NOT raise work for a change that was itself a follow-up: one attempt, then a proposal."
+    else if (p?.origin?.kind === 'source' && ['revert_followup', 'rollback_followup'].includes(config.sources.find((s) => s.id === (p.origin as { source: string }).source)?.on ?? '')) {
+      t.proposeBecause = 'the change that was undone was itself a follow-up, and a follow-up gets one attempt';
+    }
+    out.push(t);
+  }
+  return out;
+}
+
+// --- The Originator ---
+
+export interface OriginateDeps {
+  /** Host with the Originator credential: it reads, and opens issues. */
+  host: Host;
+  ledger: Ledger;
+  now?: () => Date;
+}
+
+export interface OriginateEvent {
+  source: string | null;
+  trigger: string;
+  action: 'raised' | 'proposed' | 'skipped' | 'lapsed';
+  detail: string;
+  work_order?: WorkOrder;
+  issue?: number | null;
+}
+
+const shortKey = (key: string) => createHash('sha256').update(key).digest('hex').slice(0, 10);
+
+/**
+ * One pass of the Originator (spec v0.2 sections 4 and 5). Safe to run on a
+ * schedule: each fact is acted on once. It never merges, never applies the
+ * work label, and never raises work a person has not authorized a source for.
+ */
+export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> {
+  const { host, ledger } = deps;
+  const now = (deps.now ?? (() => new Date()))();
+  const text = await host.readFile(CONFIG_PATH, await host.defaultBranch());
+  if (text === null) throw new Error(`${CONFIG_PATH} does not exist on the default branch`);
+  const config = parseFactoryConfig(text);
+  const events: OriginateEvent[] = [];
+  if (!config.sources.length) return events;
+  const head = (await host.getCommit(await host.defaultBranch())).sha;
+
+  // C4.7: "A source MUST stop, and its authorization MUST lapse, when a change it raised is reverted or rolled back."
+  const outcomes = new Map(ledger.outcomes(host.repo).map((o) => [o.record.receipt_id, o]));
+  for (const source of config.sources) {
+    const auth = current(ledger, config, host.repo, source, now).record;
+    if (!auth) continue;
+    const undone = receiptsOf(ledger, host.repo, source.id).map((r) => outcomes.get(r.record.statement.predicate.id))
+      .find((o) => o && (o.record.result === 'reverted' || o.record.result === 'rolled_back') && o.seq > auth.seq);
+    if (!undone) continue;
+    const reason = `change #${undone.record.change} (receipt ${undone.record.receipt_id}), which it raised, was ${undone.record.result === 'reverted' ? 'reverted' : 'rolled back'}`;
+    ledger.writeAuthorization({ repo: host.repo, source: source.id, action: 'lapse', by: 'factory', config_commit: head, entry: entryFingerprint(source), reason, at: now.toISOString() });
+    events.push({ source: source.id, trigger: `outcome:${undone.record.receipt_id}`, action: 'lapsed', detail: `source stopped: ${reason}. A person must authorize it again.` });
+  }
+
+  const done = new Set(ledger.originations(host.repo).map((o) => `${o.record.source ?? '-'}#${o.record.trigger_key}`));
+  const raisedToday = () => ledger.originations(host.repo).filter((o) => o.record.action === 'raised' && now.getTime() - Date.parse(o.record.at) < DAY);
+
+  for (const t of await triggers(host, ledger, config)) {
+    const covering = config.sources.filter((s) => s.on === t.on);
+    const record = (o: Omit<OriginationRecord, 'kind' | 'repo' | 'trigger_key' | 'trigger' | 'at'>) =>
+      ledger.writeOrigination({ repo: host.repo, trigger_key: t.key, trigger: t.fields, at: now.toISOString(), ...o });
+    const proposeOnce = async (source: string | null, why: string): Promise<void> => {
+      if (done.has(`${source ?? '-'}#${t.key}`)) return;
+      if (t.protected) {
+        const week = ledger.originations(host.repo).filter((o) => o.record.action === 'proposed' && o.record.reason?.includes('protected path') && now.getTime() - Date.parse(o.record.at) < 7 * DAY).length;
+        // "MUST NOT raise or propose work against its own decision core more than a configured number of times per week."
+        if (week >= config.autonomy.self_raised.protected_proposals_per_week) { events.push({ source, trigger: t.key, action: 'skipped', detail: `not proposed: ${week} proposals about protected paths this week already (limit ${config.autonomy.self_raised.protected_proposals_per_week})` }); return; }
+      }
+      const issue = host.openIssue ? await host.openIssue({ title: `Proposal: ${intentFor(t).split('\n')[0]}`, body: proposalBody(t, why), labels: proposalLabels() }) : null;
+      record({ source, action: 'proposed', issue, reason: why });
+      done.add(`${source ?? '-'}#${t.key}`);
+      events.push({ source, trigger: t.key, action: 'proposed', detail: `${why}${issue ? `; opened proposal #${issue}` : '; the host cannot open issues, so it is recorded only'}`, issue });
+    };
+
+    // A field that is not what its kind should look like is not a fact the factory acts on.
+    if (!validFields(t.fields)) { events.push({ source: null, trigger: t.key.slice(0, 80), action: 'skipped', detail: 'a field of the trigger did not match the pattern for its kind' }); continue; }
+    // "...or when no source covers the trigger."
+    if (!covering.length) { await proposeOnce(null, `no source is configured for ${t.on}`); continue; }
+    if (t.proposeBecause) { await proposeOnce(covering[0]!.id, t.proposeBecause); continue; }
+
+    for (const source of covering) {
+      if (done.has(`${source.id}#${t.key}`)) continue;
+      // A check that is still failing a commit later is the same work, not new work: wait for the first attempt to finish.
+      if (t.on === 'check_failed' && inFlight(ledger, host.repo, source.id, String(t.fields.check))) { events.push({ source: source.id, trigger: t.key, action: 'skipped', detail: `a work order for the check "${t.fields.check}" is already open` }); continue; }                                  // "the same trigger already has a work order"
+      const auth = current(ledger, config, host.repo, source, now);
+      // C4.1: a source with no current authorization raises nothing.
+      if (!auth.record) { events.push({ source: source.id, trigger: t.key, action: 'skipped', detail: `source "${source.id}" raises nothing: ${auth.reason}` }); continue; }
+      const status = sourceStatus(ledger, config, host.repo, now).find((s) => s.id === source.id)!;
+      // C4.6: a source at its limit raises nothing. Section 5: the factory says so with a proposal.
+      const over = status.raised_today >= source.limits.per_day ? `source "${source.id}" has raised ${status.raised_today} work orders today (limit ${source.limits.per_day})`
+        : status.usd_this_week >= source.limits.usd_per_week ? `source "${source.id}" has spent $${status.usd_this_week.toFixed(2)} this week (limit $${source.limits.usd_per_week.toFixed(2)})`
+        : raisedToday().length >= config.autonomy.self_raised.per_day ? `the factory has raised ${raisedToday().length} work orders today across all sources (limit ${config.autonomy.self_raised.per_day})`
+        : null;
+      if (over) { await proposeOnce(source.id, over); continue; }
+
+      const wo: WorkOrder = {
+        apiVersion: API_VERSION, kind: 'WorkOrder', id: `src-${source.id}-${shortKey(t.key)}`,
+        // "`requested_by` is the source's id." Scope and budget are the source's; the trigger cannot change them.
+        requested_by: source.id, intent: intentFor(t), scope: { paths: [...source.scope.paths] },
+        ...(source.budget ? { budget: { ...source.budget } } : {}),
+        origin: { source: source.id, trigger: t.fields },
+      };
+      record({ source: source.id, action: 'raised', work_order: wo.id });
+      done.add(`${source.id}#${t.key}`);
+      events.push({ source: source.id, trigger: t.key, action: 'raised', detail: `raised work order ${wo.id}`, work_order: wo });
+    }
+  }
+  return events;
+}
+
+function inFlight(ledger: Ledger, repo: string, sourceId: string, check: string): boolean {
+  const finished = new Set(ledger.receipts(repo).map((r) => r.record.statement.predicate.work_order));
+  return ledger.originations(repo).some((o) => o.record.source === sourceId && o.record.action === 'raised' && o.record.trigger.check === check && !finished.has(o.record.work_order ?? ''));
+}
+
+/** The factory applies its own label, and never the one that turns an issue into work. */
+function proposalLabels(): string[] {
+  return [PROPOSAL_LABEL].filter((l) => l !== WORK_LABEL);
+}
+
+function proposalBody(t: Trigger, why: string): string {
+  return [
+    intentFor(t),
+    '',
+    `The factory did not start this work: ${why}.`,
+    '',
+    'This issue is a proposal. It authorizes nothing. It becomes work only if a maintainer decides so and takes the usual step, such as applying the work label.',
+    '',
+    `Trigger: \`${t.on}\` ${Object.entries(t.fields).map(([k, v]) => `${k}=\`${v}\``).join(' ')}`,
+    '',
+    'Opened by the OAFactory Originator.',
+  ].join('\n');
+}

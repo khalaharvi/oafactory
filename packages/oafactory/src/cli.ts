@@ -29,7 +29,8 @@ import { hasStanding, promote, promotionStatus } from './standing.js';
 import type { ChangedFile, Tier, WorkOrder } from './types.js';
 import { watch } from './watcher.js';
 import { RESERVED, deliveryFromPlugins, loadPlugins, missingFromConfig, pluginSpecs, type PluginRegistry } from './plugins.js';
-import { newWorkOrder, workOrderNotes } from './workorders.js';
+import { newWorkOrder, saveWorkOrder, workOrderDir, workOrderNotes } from './workorders.js';
+import { authorizeSource, originate, protectedInScope, revokeSource, sourceStatus } from './originate.js';
 import { GitTransport } from './workspace.js';
 
 export const VERSION = '0.3.0';
@@ -60,6 +61,11 @@ Operate the factory
   standing                     Show standing and promotion progress per tier
   standing --promote <tier> --confirm <name>
   gateway init | serve         Create the Gateway config, or run the Gateway on its own
+  originate [--every <minutes>]
+                               Raise work orders from authorized sources, and open proposals
+  sources                      Show each source, whether it is authorized, and its limits
+  sources authorize <id> --confirm <name>
+  sources revoke <id> --confirm <name>
   plugins [--plugin <a,b>]     List the plugins loaded and what each adds (also OAFACTORY_PLUGINS)
 
 Inspect
@@ -94,6 +100,7 @@ Credentials (each role has its own; none of them ever enters the Sandbox)
   OAFACTORY_HARNESS_TOKEN      push the run's branch, open the change
   OAFACTORY_GATE_TOKEN         merge
   OAFACTORY_WATCHER_TOKEN      open a revert, rerun checks
+  OAFACTORY_ORIGINATOR_TOKEN   read checks, open proposal issues (only for originate)
 
 Docs: https://oafactory.org/docs
 `;
@@ -106,11 +113,14 @@ const err = (s: string) => process.stderr.write(`${s}\n`);
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
 const col = (code: number, s: string) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s);
 
-function roleEnv(role: 'HARNESS' | 'GATE' | 'WATCHER'): NodeJS.ProcessEnv | undefined {
+type Role = 'HARNESS' | 'GATE' | 'WATCHER' | 'ORIGINATOR';
+const ROLES: Role[] = ['HARNESS', 'GATE', 'WATCHER', 'ORIGINATOR'];
+
+function roleEnv(role: Role): NodeJS.ProcessEnv | undefined {
   const token = process.env[`OAFACTORY_${role}_TOKEN`];
   if (!token) return undefined;
   const env: NodeJS.ProcessEnv = { ...process.env, GH_TOKEN: token, GITHUB_TOKEN: token, GITLAB_TOKEN: token };
-  for (const r of ['HARNESS', 'GATE', 'WATCHER']) delete env[`OAFACTORY_${r}_TOKEN`];
+  for (const r of ROLES) delete env[`OAFACTORY_${r}_TOKEN`];
   return env;
 }
 
@@ -126,7 +136,18 @@ export function checkCredentials(env: NodeJS.ProcessEnv, mode: 'shadow' | 'earne
   return problems;
 }
 
-async function hostFor(flags: Flags, role: 'HARNESS' | 'GATE' | 'WATCHER'): Promise<Host> {
+/**
+ * "The Originator MUST have its own credential, distinct from the Harness,
+ * Gate and Watcher credentials." Checked every time it runs, in either mode.
+ */
+export function checkOriginatorCredential(env: NodeJS.ProcessEnv): void {
+  const token = env.OAFACTORY_ORIGINATOR_TOKEN;
+  if (!token) throw new Error('the Originator needs its own credential: set OAFACTORY_ORIGINATOR_TOKEN to a token that can read the repository and open issues, and nothing else');
+  const same = (['HARNESS', 'GATE', 'WATCHER'] as const).filter((r) => env[`OAFACTORY_${r}_TOKEN`] === token);
+  if (same.length) throw new Error(`OAFACTORY_ORIGINATOR_TOKEN is the same credential as the ${same.join(' and ')} token. Create a separate one, limited to reading and to opening issues`);
+}
+
+async function hostFor(flags: Flags, role: Role): Promise<Host> {
   return detectHost(process.cwd(), { repo: flags.repo as string | undefined, kind: flags.host as string | undefined, env: roleEnv(role) });
 }
 
@@ -144,7 +165,7 @@ export function watcherPluginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.P
   const out: NodeJS.ProcessEnv = { ...env };
   const token = env.OAFACTORY_WATCHER_TOKEN;
   if (token) Object.assign(out, { GH_TOKEN: token, GITHUB_TOKEN: token, GITLAB_TOKEN: token });
-  for (const r of ['HARNESS', 'GATE', 'WATCHER']) delete out[`OAFACTORY_${r}_TOKEN`];
+  for (const r of ROLES) delete out[`OAFACTORY_${r}_TOKEN`];
   return out;
 }
 
@@ -373,6 +394,56 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
       if (!every) return 0;
       await new Promise((r) => setTimeout(r, every * 60_000));
     }
+  },
+
+  async originate(_a, flags) {
+    checkOriginatorCredential(process.env);
+    const host = await hostFor(flags, 'ORIGINATOR');
+    const { ledger } = stores(flags);
+    const every = Number(flags.every ?? 0);
+    for (;;) {
+      const events = await originate({ host, ledger });
+      // The origination is in the Ledger before the file is written, so a trigger is never raised twice.
+      const saved = new Map<string, string>();
+      for (const e of events) if (e.work_order) saved.set(e.work_order.id, await saveWorkOrder(workOrderDir(host.repo), e.work_order));
+      if (flags.json) out(JSON.stringify(events.map((e) => ({ ...e, ...(e.work_order ? { path: saved.get(e.work_order.id) } : {}) }))));
+      else if (events.length === 0) out('Nothing to raise.');
+      else for (const e of events) out(`${e.action.padEnd(9)} ${(e.source ?? '-').padEnd(16)} ${e.detail}${e.work_order ? `\n          run it: oafactory run ${saved.get(e.work_order.id)}` : ''}`);
+      if (!every) return 0;
+      await new Promise((r) => setTimeout(r, every * 60_000));
+    }
+  },
+
+  async sources(args, flags) {
+    const host = await hostFor(flags, 'GATE');
+    const { ledger } = stores(flags);
+    const branch = await host.defaultBranch();
+    const text = await host.readFile(CONFIG_PATH, branch);
+    if (text === null) throw new Error(`${CONFIG_PATH} does not exist on the default branch`);
+    const config = parseFactoryConfig(text);
+    const [sub, id] = args;
+    if (sub === 'authorize' || sub === 'revoke') {
+      if (!id) throw new Error(`usage: oafactory sources ${sub} <id> --confirm <your name>`);
+      if (typeof flags.confirm !== 'string') throw new Error(`a person must ${sub} a source: pass --confirm <your name>`);
+      const commit = (await host.getCommit(branch)).sha;
+      const record = sub === 'authorize' ? authorizeSource(ledger, config, host.repo, id, flags.confirm, commit, new Date()) : revokeSource(ledger, config, host.repo, id, flags.confirm, commit, new Date());
+      out(sub === 'authorize'
+        ? `Source "${id}" authorized by ${flags.confirm} for the config at ${commit.slice(0, 12)} (record ${record}). It lapses if its config entry changes, or after its review period.`
+        : `Source "${id}" revoked by ${flags.confirm} (record ${record}). It raises nothing until a person authorizes it again.`);
+      return 0;
+    }
+    if (sub) throw new Error('usage: oafactory sources [--json] | authorize <id> --confirm <name> | revoke <id> --confirm <name>');
+    const status = sourceStatus(ledger, config, host.repo, new Date());
+    if (flags.json) { out(JSON.stringify(status, null, 2)); return 0; }
+    if (!status.length) out(`No sources in ${CONFIG_PATH}. The factory raises no work of its own.`);
+    for (const s of status) {
+      const src = config.sources.find((x) => x.id === s.id)!;
+      out(`${s.id}  on ${s.on}  ${s.authorized ? col(32, `authorized by ${s.record!.record.by}, until ${s.expires!.slice(0, 10)}`) : col(33, 'not authorized')}`);
+      if (s.reason) out(`    ${s.reason}`);
+      out(`    scope: ${src.scope.paths.join(', ')}   today: ${s.raised_today}/${src.limits.per_day}   this week: $${s.usd_this_week.toFixed(2)}/$${src.limits.usd_per_week.toFixed(2)}`);
+      if (!s.authorized && !protectedInScope(config, src).length) out(`    authorize: oafactory sources authorize ${s.id} --confirm <your name>`);
+    }
+    return 0;
   },
 
   async plugins(_a, flags) {
@@ -607,7 +678,7 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     try {
       link = await route.connect(server.port);
       const url = link.url;
-      const secrets = [process.env.OAFACTORY_HARNESS_TOKEN, process.env.OAFACTORY_GATE_TOKEN, process.env.OAFACTORY_WATCHER_TOKEN, process.env.GH_TOKEN, process.env.GITLAB_TOKEN,
+      const secrets = [process.env.OAFACTORY_HARNESS_TOKEN, process.env.OAFACTORY_GATE_TOKEN, process.env.OAFACTORY_WATCHER_TOKEN, process.env.OAFACTORY_ORIGINATOR_TOKEN, process.env.GH_TOKEN, process.env.GITLAB_TOKEN,
         ...Object.values(gwConfig.models).map((m) => process.env[m.key_env])].filter((s): s is string => !!s);
       const probes = await liveProbes(sandbox, dir, url, secrets);
       for (const p of probes) out(`${p.pass ? col(32, 'pass') : col(31, 'FAIL')}  ${p.id}  ${p.detail}`);

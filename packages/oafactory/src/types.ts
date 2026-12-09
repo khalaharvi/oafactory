@@ -34,4 +34,9 @@ export interface WorkOrder {
   intent: string;
   scope: { paths: string[] };
   budget?: { usd_per_run?: number; minutes_per_run?: number; max_attempts?: number };
+  /** Set by the Originator on a work order a source raised (spec v0.2 section 4). Never set by a person. */
+  origin?: WorkOrderOrigin;
 }
+
+/** Where a self-raised work order came from: the source, and the validated fields of the fact that triggered it. */
+export interface WorkOrderOrigin { source: string; trigger: Record<string, string | number> }
