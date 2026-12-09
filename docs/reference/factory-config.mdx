@@ -67,7 +67,7 @@ watch: { window_hours: 168 }
 
 ### Delivery
 
-`delivery` is optional and comes from the proposal for version 0.2 of the specification. With it, the Watcher also asks whether each merged change was delivered and stayed healthy. No delivery adapter ships with OAFactory yet. One comes from a [plugin](/guides/plugins), and `oafactory watch` stops with an error when the config names an adapter or signal kind that no loaded plugin provides. See [Status](/reference/status).
+`delivery` is optional and comes from the proposal for version 0.2 of the specification. With it, the Watcher also asks whether each merged change was [delivered](/concepts/delivery) and stayed healthy. No delivery adapter ships with OAFactory yet. One comes from a [plugin](/plugins/overview), and `oafactory watch` stops with an error when the config names an adapter or signal kind that no loaded plugin provides. See [Status](/reference/status).
 
 ```yaml
 delivery:

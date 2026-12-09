@@ -1,0 +1,55 @@
+---
+title: Runners and reviewers
+description: Package a coding agent or a reviewer as a named adapter, so a config can say use my-agent.
+---
+
+A runner is the agent that writes a change. A reviewer reads the diff and returns a verdict. A config can already run any command for either, with `use: command`. A plugin gives that command a name, so many repositories can share one tested command line.
+
+## Write one
+
+Both are shell command strings.
+
+```js
+export default {
+  name: 'oafactory-plugin-my-agent',
+  api: 1,
+  runners: {
+    'my-agent': 'my-agent --model "$OAFACTORY_MODEL" --task "$OAFACTORY_TASK" --yes',
+  },
+  reviewers: {
+    'my-reviewer': 'my-review --diff "$OAFACTORY_DIFF_FILE"',
+  },
+};
+```
+
+Then, in the config:
+
+```yaml
+roles:
+  runner:   { use: my-agent,    model: oafactory/coder }
+  reviewer: { use: my-reviewer, model: oafactory/reviewer }
+```
+
+## What the command is given
+
+The command runs in the [Sandbox](/concepts/how-it-works), exactly as `use: command` does. See [Running agents](/guides/running-agents) for the full list of environment variables. The ones most commands need:
+
+| Variable | Holds |
+|---|---|
+| `OAFACTORY_TASK` | The work order's intent |
+| `OAFACTORY_MODEL` | The model alias to ask the Gateway for |
+| `OAFACTORY_GATEWAY_URL`, `OAFACTORY_RUN_KEY` | Where the Gateway is, and this run's budgeted key |
+| `OAFACTORY_DIFF_FILE` | For a reviewer: the file holding the diff |
+
+A reviewer must print `{"verdict": "approve" | "request_changes" | "unknown", "comments": []}` as JSON.
+
+## Rules that keep the boundaries
+
+- **Read the task from the environment.** Never build a command line from issue text. The task is untrusted input, and a variable keeps it from being run as shell.
+- **The plugin's code does not run in the Sandbox.** Only the command string does. The agent itself must already be in the Sandbox image.
+- **No Git host token is passed.** The command gets a run key for the Gateway and nothing that can push or merge.
+- **A reviewer in the Runner's model family gives no review evidence**, whatever adapter runs it. That rule is the Gate's and a plugin cannot change it.
+
+## The Sandbox image
+
+A plugin names a command. It does not install it. Build a Sandbox image that contains your agent and pass it with `--image`, as [Running agents](/guides/running-agents) describes.

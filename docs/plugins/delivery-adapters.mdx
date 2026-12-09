@@ -1,0 +1,85 @@
+---
+title: Delivery adapters
+description: Teach the Watcher to read deployments from your delivery system and to ask it for a rollback.
+---
+
+A delivery adapter connects the Watcher to the place your changes are delivered: a hosting platform, a cluster, a package registry. It is what makes [delivery outcomes](/concepts/delivery) work against a real system.
+
+OAFactory does not deploy. Your own pipeline does. The adapter reads what the pipeline deployed, and can ask for a rollback.
+
+## The four verbs
+
+```ts
+interface Delivery {
+  listDeployments(environment: string): Promise<Deployment[]>;   // newest first
+  getDeployment(environment: string, id: string): Promise<Deployment>;
+  readSignal(environment: string, signal: Signal, deployment: Deployment): Promise<SignalReading>;
+  requestRollback(environment: string, to: string, reason: string): Promise<void>;
+}
+
+interface Deployment {
+  id: string;
+  environment: string;
+  commit: string;             // the commit that was deployed
+  state: 'building' | 'ready' | 'failed' | 'rolled_back';
+  replaced: string | null;    // the commit of the deployment this one replaced, if you know it
+  created_at: string;         // a date
+}
+```
+
+| Verb | What the Watcher uses it for |
+|---|---|
+| `listDeployments` | Finding the first deployment that contains a merged change, and the last healthy one to return to |
+| `getDeployment` | Reading one deployment again |
+| `readSignal` | Reading the built-in `http` and `error_rate` signals for this environment. Return `{ value: null, source }` when you have no data |
+| `requestRollback` | Returning the environment to the deployment named by `to`. Throw if it cannot be done; the Watcher then opens an urgent issue for a person |
+
+For a package registry, a deployment is a published version, and a rollback moves the default install tag back to the last good version.
+
+## Write one
+
+The plugin gives a function per adapter name. It receives the environment from the config, including everything under `observe`, and the context.
+
+```js
+export default {
+  name: 'oafactory-plugin-my-platform',
+  api: 1,
+  delivery: {
+    // observe: { use: my-platform, project: web }
+    'my-platform': (environment, ctx) => {
+      const token = ctx.env.MY_PLATFORM_TOKEN;
+      const project = environment.observe.project;
+      return {
+        async listDeployments(env) { /* call your API; newest first */ },
+        async getDeployment(env, id) { /* ... */ },
+        async readSignal(env, signal, deployment) { return { value: null, source: 'my-platform' }; },
+        async requestRollback(env, to, reason) { /* ... */ },
+      };
+    },
+  },
+};
+```
+
+## Things to get right
+
+- **`commit` must be the real commit.** The Watcher decides whether a deployment contains a change by comparing this with the default branch.
+- **`replaced` decides blame.** The Watcher counts the commits between `replaced` and `commit`. One commit means the change is `rolled_back` and standing is removed. Several, or unknown, means each is `suspect`. If you leave `replaced` as `null`, the Watcher uses the next older deployment in your list.
+- **Report a rollback.** After `requestRollback`, the rolled-back deployment's `state` must read `rolled_back`, or the Watcher will ask again for every other change in it.
+- **No data is `null`.** Never return a healthy-looking default. No data is unknown, and unknown is never healthy.
+
+## Test it
+
+`checkDelivery` reads an environment through your adapter and returns what is wrong, in words. It only reads.
+
+```js
+import { checkDelivery } from 'oafactory';
+import plugin from './index.mjs';
+
+const environment = { id: 'web', kind: 'service', observe: { use: 'my-platform', project: 'web' }, signals: [], one_change_per_deployment: true, rollback: { automatic: false, drill_days: 90 } };
+const adapter = plugin.delivery['my-platform'](environment, { env: process.env });
+console.log(await checkDelivery(adapter, 'web'));   // [] when it holds up
+```
+
+It checks that deployments have ids, commits, valid states and dates, belong to the environment, and come newest first, and that `getDeployment` agrees with the list.
+
+It cannot tell you that a rollback works. Try one against an environment you can afford to break before you set `rollback.automatic: true`.

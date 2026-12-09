@@ -1,0 +1,80 @@
+---
+title: Plugins
+description: Extend OAFactory with your own delivery adapters, signal kinds, runners and reviewers, shipped as an npm package.
+---
+
+A plugin is an npm package that adds names a factory config can use. OAFactory ships with a few of each kind. A plugin adds more without changing OAFactory itself.
+
+| A plugin can add | The config names it in | Where it runs | Read |
+|---|---|---|---|
+| A delivery adapter | `delivery.environments[].observe.use` | The Watcher's process, with the Watcher's credentials | [Delivery adapters](/plugins/delivery-adapters) |
+| A signal kind | `delivery.environments[].signals[].use` | The Watcher's process, with the Watcher's credentials | [Signal kinds](/plugins/signal-kinds) |
+| A runner | `roles.runner.use` | A shell command in the Sandbox | [Runners and reviewers](/plugins/runners-and-reviewers) |
+| A reviewer | `roles.reviewer.use` | A shell command in the Sandbox | [Runners and reviewers](/plugins/runners-and-reviewers) |
+
+## Use a plugin
+
+Install it where OAFactory runs, then name it on the command line or in the environment.
+
+```bash
+npm install oafactory-plugin-example
+oafactory watch --plugin oafactory-plugin-example
+
+# or, for every command
+export OAFACTORY_PLUGINS=oafactory-plugin-example,./plugins/ours.mjs
+oafactory plugins
+```
+
+A name is a package, or a path to a file. `oafactory plugins` lists what is loaded and what each plugin adds:
+
+```text
+oafactory-plugin-example  (plugin API 1)
+  delivery adapters: json-file
+  signal kinds: queue-depth
+  runners: example-agent
+  reviewers: example-reviewer
+
+Built in: runners builtin, command, mini-swe-agent, claude-code, pi, codex; reviewers builtin, command; signal kinds deployment_state, http, error_rate; no delivery adapters.
+```
+
+Then use the names in `.oafactory/factory.yaml`:
+
+```yaml
+roles:
+  runner: { use: example-agent, model: oafactory/coder }
+delivery:
+  environments:
+    - id: api
+      kind: service
+      observe: { use: json-file, file: /var/run/deployments.json }
+      signals:
+        - { id: backlog, use: queue-depth, with: { queue: orders, max: 100 } }
+```
+
+## Who decides what loads
+
+The person who runs the factory. The repository's config names an adapter, such as `use: my-platform`. It never names a plugin.
+
+This matters because a delivery adapter runs with the Watcher's credentials. If the config could name a package to load, one merged change to the config could run new code with those credentials. As it is, a change to a repository cannot make the factory load anything.
+
+If a config names something no loaded plugin provides, `oafactory run` and `oafactory watch` stop before doing any work and say which name is missing.
+
+<Warning>
+A delivery adapter or signal kind is code you give a production credential to. Read a plugin before you load it, and pin its version in your lockfile. Nobody at OAFactory reviews the plugins on the [list](/plugins/list).
+</Warning>
+
+## What a plugin cannot do
+
+- Replace anything built in. A plugin that defines `builtin`, `command`, `http` or any other built-in name is refused.
+- Share a name with another loaded plugin. The second one is refused, and nothing from it is added.
+- Change what the Gate decides. There is no plugin point for tiers, evidence, the decision procedure, the Ledger or receipts.
+- Put its own code in the Sandbox. A runner or reviewer from a plugin is a command string and nothing more.
+- Add a Git host, a Ledger backend or a source of self-raised work. Sources are not built yet.
+
+## What is not here yet
+
+- No delivery adapter ships with OAFactory. The `npm` adapter the version 0.2 proposal names is not written.
+- No plugin has been published to npm, so the path from `npm install` to a loaded plugin has been run only with a local file.
+- Nothing checks a plugin's version or contents against a pinned hash. Your package manager's lockfile is the only pin.
+
+See [Status](/reference/status) for what has and has not been tried.

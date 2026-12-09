@@ -38,7 +38,7 @@ oafactory <command> [options]
 | `ledger show <receipt-id>` | One receipt |
 | `transcript <run-id> [--json]` | Every model exchange of a run, as the Gateway recorded it |
 | `ledger verify <receipt-id> --key <public.pem>` | Verify a local-key signature |
-| `plugins [--json]` | The [plugins](/guides/plugins) loaded, and what each adds |
+| `plugins [--json]` | The [plugins](/plugins/overview) loaded, and what each adds |
 | `gateway init` | Write an example Gateway config |
 | `gateway serve [--listen <host:port>]` | Run the Gateway on its own |
 | `keys generate [--out <dir>]` | Create a local signing key, for evaluation |
@@ -56,7 +56,7 @@ oafactory <command> [options]
 | `--image <image>` | The Docker sandbox image | `$OAFACTORY_SANDBOX_IMAGE`, else `node:26-slim` |
 | `--network <name>` | The internal Docker network | `oafactory-sandbox` |
 | `--signer <sigstore\|local-key>` | How receipts are signed | `$OAFACTORY_SIGNER`, else none |
-| `--plugin <package,...>` | [Plugins](/guides/plugins) to load, as package names or paths | `$OAFACTORY_PLUGINS`, else none |
+| `--plugin <package,...>` | [Plugins](/plugins/overview) to load, as package names or paths | `$OAFACTORY_PLUGINS`, else none |
 | `--gateway-config <path>` | The Gateway config | `$OAFACTORY_GATEWAY_CONFIG`, else `~/.oafactory/gateway.yaml` |
 
 ## Environment variables

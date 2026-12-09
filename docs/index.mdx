@@ -11,7 +11,7 @@ It sits between an agent and your default branch and does five things:
 2. **Collects evidence from the source.** Check results come from your Git host, spend from the Gateway, test counts from CI reports. Nothing the agent says about its own work counts.
 3. **Starts in shadow mode.** The Gate records what it would have merged while people keep merging. A tier earns automatic merging only after a track record, and a person confirms the promotion.
 4. **Writes a receipt for every run**, including abandoned ones: what was checked, what was not, what it cost and why the Gate decided as it did.
-5. **Watches what it merged.** If a required check fails at the merge commit, it opens a revert, and one revert takes the tier's merge rights away.
+5. **Watches what it merged.** If a required check fails at the merge commit, it opens a revert, and one revert takes the tier's merge rights away. It can also follow a change to where it is [delivered](/concepts/delivery) and roll back a deployment that goes wrong.
 
 ## Try it in a minute
 
@@ -38,5 +38,7 @@ Then follow the [quickstart](/quickstart) to gate a real repository in shadow mo
 | Understand the design | [How it works](/concepts/how-it-works) |
 | Know what makes a change Tier 0, 1, 2 or 3 | [Tiers](/concepts/tiers) |
 | Let it merge on its own | [Earned mode](/guides/earned-mode) |
+| Judge changes by what happens in production | [Delivery](/concepts/delivery) |
+| Add your own agent, delivery system or health signal | [Plugins](/plugins/overview) |
 | Check the implementation against the spec | [Status and limits](/reference/status) |
 | Know what it costs | [Free and open](/free-and-open) |

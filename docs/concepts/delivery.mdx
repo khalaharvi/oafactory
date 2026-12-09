@@ -1,0 +1,68 @@
+---
+title: Delivery
+description: How the Watcher judges a merged change by what happened when it was delivered, and what each outcome does to standing.
+---
+
+Passing checks at the merge commit says the change builds and its tests pass. It does not say the change worked once it was delivered. With `delivery` in the config, the Watcher also follows each merged change to where it runs, and judges it there.
+
+<Note>
+Delivery comes from the [proposal for version 0.2 of the specification](https://github.com/khalaharvi/oafactory/blob/main/spec/oafactory-spec-v0.2-proposal.md). It does nothing unless the config has `delivery`, and it needs a [delivery adapter](/plugins/delivery-adapters) from a plugin: none ships with OAFactory yet. See [Status](/reference/status).
+</Note>
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Environment | A place a change is delivered to: a running service, or a published package |
+| Deployment | One delivery of a commit to an environment |
+| Signal | A named measurement of an environment, read from outside the repository |
+| Rollback | Returning an environment to its last healthy deployment |
+
+OAFactory does not deploy. Your pipeline does. The Watcher reads the deployments it makes, and may ask for a rollback.
+
+## What the Watcher does
+
+For each merged change and each environment, during the watch window:
+
+1. It finds the first deployment whose commit contains the merge.
+2. It reads the deployment's state and each signal, and judges them against the thresholds in the base-branch config.
+3. If the deployment failed or a signal is unhealthy, and the factory merged the change, it requests a rollback where `rollback.automatic` is true. Otherwise it opens an urgent issue for a person.
+4. After rolling back a deployment that held only this change, it opens a revert of the merge.
+
+A signal with no data is **unknown**, and unknown is never healthy. A signal still unknown at the end of its window is treated as unhealthy.
+
+## Outcomes
+
+| Outcome | Meaning | Effect on standing |
+|---|---|---|
+| `held` | Stayed merged for the watch window, and every environment that received it stayed healthy | Counts toward promotion |
+| `rolled_back` | A deployment containing only this change was rolled back | Removes [standing](/concepts/standing) at that tier and above, as a revert does |
+| `suspect` | A deployment containing this change and others was rolled back | None. Left out of the promotion window |
+| `not_delivered` | No environment received it within the watch window | None. Left out of the promotion window |
+
+So where delivery is configured, **held means delivered**. A change that merged and was never deployed proves nothing about production, and does not count.
+
+## Who is to blame
+
+When a deployment is rolled back, the Watcher counts the commits it added over the deployment it replaced.
+
+- **One commit:** that change is `rolled_back`. It is reverted and the tier loses standing.
+- **Several:** each is `suspect`. Nothing is reverted, because nobody can tell from this which change to undo, and one issue is opened for a person.
+- **Unknown:** treated as several.
+
+`suspect` is an honest "do not know". If your pipeline deploys each merge on its own, every failure has one change to blame.
+
+## What is written down
+
+Each outcome in the Ledger records the environments it was judged on and every signal read: the value, where it came from, and whether it was healthy. The Ledger also gains a record for each deployment that reached a final state, each rollback requested or refused, and each issue opened.
+
+## What the Watcher will not do
+
+- Deploy anything. A rollback is the only request it makes.
+- Roll back or revert a change a person merged. It records what happened and leaves the decision to them.
+- Call a change healthy without data.
+- Blame a change for a failure after its watch window has ended.
+
+## Configure it
+
+See [`delivery` in the config reference](/reference/factory-config).

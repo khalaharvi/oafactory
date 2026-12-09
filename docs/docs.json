@@ -26,6 +26,7 @@
           "concepts/tiers",
           "concepts/evidence",
           "concepts/standing",
+          "concepts/delivery",
           "concepts/receipts",
           "concepts/knowledge-graph"
         ]
@@ -37,11 +38,21 @@
           "guides/credentials",
           "guides/running-agents",
           "guides/mcp",
-          "guides/plugins",
           "guides/evals",
           "guides/earned-mode",
           "guides/dashboard",
           "guides/troubleshooting"
+        ]
+      },
+      {
+        "group": "Plugins",
+        "pages": [
+          "plugins/overview",
+          "plugins/writing-a-plugin",
+          "plugins/delivery-adapters",
+          "plugins/signal-kinds",
+          "plugins/runners-and-reviewers",
+          "plugins/list"
         ]
       },
       {
