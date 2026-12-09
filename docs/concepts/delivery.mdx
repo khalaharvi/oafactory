@@ -6,7 +6,7 @@ description: How the Watcher judges a merged change by what happened when it was
 Passing checks at the merge commit says the change builds and its tests pass. It does not say the change worked once it was delivered. With `delivery` in the config, the Watcher also follows each merged change to where it runs, and judges it there.
 
 <Note>
-Delivery comes from the [proposal for version 0.2 of the specification](https://github.com/khalaharvi/oafactory/blob/main/spec/oafactory-spec-v0.2-proposal.md). It does nothing unless the config has `delivery`, and it needs a [delivery adapter](/plugins/delivery-adapters) from a plugin: none ships with OAFactory yet. See [Status](/reference/status).
+Delivery comes from the [proposal for version 0.2 of the specification](https://github.com/khalaharvi/oafactory/blob/main/spec/oafactory-spec-v0.2-proposal.md). It does nothing unless the config has `delivery`, and it needs a [delivery adapter](/plugins/delivery-adapters): `npm` ships with OAFactory, and others come from plugins. See [Status](/reference/status).
 </Note>
 
 ## Terms

@@ -28,3 +28,4 @@ export * from './host/index.js';
 export * from './delivery/index.js';
 export * from './delivery/fake.js';
 export * from './plugins.js';
+export * from './delivery/npm.js';

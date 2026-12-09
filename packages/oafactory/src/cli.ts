@@ -365,7 +365,7 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
       const text = await host.readFile(CONFIG_PATH, await host.defaultBranch());
       const config = text === null ? null : parseFactoryConfig(text);
       const delivery = config?.delivery ? deliveryFromPlugins(config, registry, { env: watcherPluginEnv() }) : undefined;
-      const signals = Object.fromEntries(registry.names('signals').map((n) => [n, registry.signal(n)!]));
+      const signals = Object.fromEntries(registry.available('signals').map((n) => [n, registry.signal(n)!]));
       const events = await watch({ host, ledger, store, gate: gateDeps, delivery, signals });
       if (flags.json) out(JSON.stringify(events));
       else if (events.length === 0) out('Nothing to watch.');
@@ -387,7 +387,7 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
       }
     }
     out('');
-    out(`Built in: runners ${RESERVED.runners.join(', ')}; reviewers ${RESERVED.reviewers.join(', ')}; signal kinds ${RESERVED.signals.join(', ')}; no delivery adapters.`);
+    out(`Built in: runners ${RESERVED.runners.join(', ')}; reviewers ${RESERVED.reviewers.join(', ')}; signal kinds ${RESERVED.signals.join(', ')}; delivery adapters ${RESERVED.delivery.join(', ')}.`);
     return 0;
   },
 
