@@ -67,7 +67,7 @@ watch: { window_hours: 168 }
 
 ### Delivery
 
-`delivery` is optional and comes from the proposal for version 0.2 of the specification. With it, the Watcher also asks whether each merged change was [delivered](/concepts/delivery) and stayed healthy. No delivery adapter ships with OAFactory yet. One comes from a [plugin](/plugins/overview), and `oafactory watch` stops with an error when the config names an adapter or signal kind that no loaded plugin provides. See [Status](/reference/status).
+`delivery` is optional and comes from the proposal for version 0.2 of the specification. With it, the Watcher also asks whether each merged change was [delivered](/concepts/delivery) and stayed healthy. One delivery adapter ships with OAFactory: [`npm`](/plugins/delivery-adapters#the-npm-adapter), for a published package. Others come from a [plugin](/plugins/overview), and `oafactory watch` stops with an error when the config names an adapter or signal kind that no loaded plugin provides. See [Status](/reference/status).
 
 ```yaml
 delivery:
@@ -89,7 +89,7 @@ delivery:
 | `kind` | `service` or `package` |
 | `observe.use` | The Delivery adapter that reads this environment. Other keys under `observe` are passed to it |
 | `one_change_per_deployment` | The pipeline deploys each merge on its own. Default false. Recorded; nothing reads it until Tier 2 is built |
-| `signals[].use` | `deployment_state`, `http`, `error_rate`, or a signal kind a plugin provides. Options for a plugin's kind go under `with` |
+| `signals[].use` | `deployment_state`, `http`, `error_rate`, `npm-install`, or a signal kind a plugin provides. Options for a plugin's kind go under `with` |
 | `signals` | What healthy means. `deployment_state` is healthy when the deployment is ready. `http` needs `url` and compares the status with `expect_status` (default 200). `error_rate` needs `max`. A signal with no data is unknown, and unknown is never healthy |
 | `signals[].window_minutes` | How long a signal may stay without data before that counts as unhealthy. Defaults to the watch window |
 | `rollback.automatic` | The Watcher may request a rollback of a change the factory merged. Default false: it opens an urgent issue instead |

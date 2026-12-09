@@ -36,6 +36,47 @@ interface Deployment {
 
 For a package registry, a deployment is a published version, and a rollback moves the default install tag back to the last good version.
 
+## The npm adapter
+
+One adapter ships with OAFactory and needs no plugin: `npm`, for a package published to an npm registry.
+
+```yaml
+delivery:
+  environments:
+    - id: packages
+      kind: package
+      observe: { use: npm, package: my-package }
+      one_change_per_deployment: true
+      signals:
+        - { id: installs, use: npm-install, with: { package: my-package, run: [my-cli, --version] } }
+      rollback: { automatic: true }
+```
+
+| It reads | From |
+|---|---|
+| A deployment | Each published version, with the commit npm recorded for it (`gitHead`) |
+| `ready` or `rolled_back` | Whether the version is deprecated |
+| What a version replaced | The version published before it |
+
+| Option under `observe` | Meaning | Default |
+|---|---|---|
+| `package` | The package name | Required |
+| `registry` | The registry, as an https URL | `https://registry.npmjs.org` |
+| `tag` | The tag a rollback moves | `latest` |
+| `prereleases` | Count versions such as `1.2.0-beta.1` as deployments | `false` |
+
+A rollback moves the tag back to the last good version, then deprecates every newer version with a message that names the version to install. It needs `NPM_TOKEN` in the Watcher's environment, with permission to publish the package. Without it the rollback is refused and the Watcher opens an urgent issue. Reading needs no token for a public package.
+
+The `npm-install` signal installs the published version into an empty directory and, if you give `run`, runs a command the package installs. It is healthy when both succeed. Install scripts are not run, and the command is given none of the Watcher's environment.
+
+Things to know:
+
+- **A version with no recorded commit is not seen.** npm records `gitHead` when you publish from a git checkout. Without it the Watcher cannot tie the version to a change, and the change ends as `not_delivered`.
+- **Any deprecated version reads as rolled back**, whoever deprecated it and why.
+- **A rollback does not reach people who already installed the bad version.** The registry does not let a version be withdrawn.
+- **Private registries are not supported for reading.** The adapter sends no token when it reads.
+- **One install and command must finish within a minute**, the limit on any signal read.
+
 ## Write one
 
 The plugin gives a function per adapter name. It receives the environment from the config, including everything under `observe`, and the context.
