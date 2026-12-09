@@ -11,6 +11,7 @@ oafactory-mcp --cwd /path/to/your/repository
 | Tool | What it does |
 |---|---|
 | `factory_overview` | Reads the project's rules, budget ceilings and risk levels |
+| `factory_graph` | Queries the knowledge graph of rules, checks and past runs. Changes nothing |
 | `draft_work_order` | Explains what a request would do. Changes nothing |
 | `save_work_order` | Saves a work order, outside the repository |
 | `list_work_orders` | Lists work orders and what happened to each |

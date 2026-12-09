@@ -20,6 +20,7 @@ oafactory <command> [options]
 | `run "<what you want done>" [--scope <paths>]` | Run a request written as a sentence: agent, change, review, Gate |
 | `run <work-order.yaml>` | The same, from a work order file |
 | `run --issue <n> [--scope <paths>]` | The same, from an issue a maintainer labelled `oafactory` |
+| `run ... --no-context` | Run without the knowledge graph's background for the Runner and the Reviewer. The graph still notes which path rules the change matched |
 | `gate <change> [--wait <minutes>] [--no-comment]` | Evaluate one change and write its receipt |
 | `watch [--every <minutes>] [--merge-reverts]` | Watch merged changes; rerun, revert and record outcomes |
 | `standing` | Show standing and promotion progress per tier |
@@ -29,6 +30,10 @@ oafactory <command> [options]
 | `env check [--live] [--repo <owner/name>]` | What is set and where from, without showing values; `--live` tries each credential |
 | `scoreboard [--json]` | Accept rate, cost, escalations, agreement and reverts |
 | `dashboard [--port <n>] [--evals <dir>]` | A read-only [dashboard](/guides/dashboard) of the Ledger on `127.0.0.1` (port 4170) |
+| `graph [--json]` | The [knowledge graph](/concepts/knowledge-graph): counts, path rules with their history, the tiers each check blocks, and how runs with and without background compare |
+| `graph show <node-id> [--json]` | One node and everything linked to it |
+| `graph export` | The whole graph and its ontology as JSON-LD |
+| `graph context <work-order.yaml>` | The background a Runner would be given for this work order |
 | `ledger export` | Every record as JSON Lines |
 | `ledger show <receipt-id>` | One receipt |
 | `transcript <run-id> [--json]` | Every model exchange of a run, as the Gateway recorded it |
