@@ -1,6 +1,7 @@
 import { CONFIG_PATH, parseFactoryConfig, type FactoryConfig } from './config.js';
 import { lastHealthy, observe, type Delivery, type Environment, type EnvironmentVerdict, type SignalJudges } from './delivery/index.js';
 import { gateRevert, type GateDeps } from './gate.js';
+import { autoPause } from './pause.js';
 import type { Host } from './host/types.js';
 import type { Ledger, OutcomeEnvironment, OutcomeRecord, Store } from './ledger.js';
 import { applyOutcome } from './standing.js';
@@ -190,6 +191,8 @@ export async function watch(deps: WatchDeps): Promise<WatchEvent[]> {
       events.push({ receipt_id: p.id, change: number, action: 'watching', detail: `${Math.max(0, config.watch.window_hours - elapsedHours).toFixed(0)}h left` });
     }
   }
+  // "Two demotions within one watch window pause the factory." The Watcher itself keeps running while paused.
+  autoPause(ledger, config, host.repo, now);
   return events;
 }
 

@@ -65,6 +65,7 @@ watch: { window_hours: 168 }
 | `watch.window_hours` | no | Watch period after merge. Default 168; provisional |
 | `delivery.environments` | no | Places a change is delivered to. From the v0.2 proposal. See below |
 | `sources` | no | Origins of self-raised work orders. From the v0.2 proposal. See below |
+| `autonomy.pause` | no | When true the factory raises no work and merges nothing. Default false. See [Pause](/guides/change-control) |
 | `autonomy.self_raised` | no | `per_day`: work orders all sources together may raise in a day, default 5. `protected_proposals_per_week`: default 1 |
 
 ### Delivery
@@ -95,7 +96,7 @@ delivery:
 | `signals` | What healthy means. `deployment_state` is healthy when the deployment is ready. `http` needs `url` and compares the status with `expect_status` (default 200). `error_rate` needs `max`. A signal with no data is unknown, and unknown is never healthy |
 | `signals[].window_minutes` | How long a signal may stay without data before that counts as unhealthy. Defaults to the watch window |
 | `rollback.automatic` | The Watcher may request a rollback of a change the factory merged. Default false: it opens an urgent issue instead |
-| `rollback.drill_days` | Default 90. Recorded; nothing reads it yet |
+| `rollback.drill_days` | Default 90. How long a [rollback drill](/guides/change-control) stays current. `oafactory drill` reports it; no decision reads it until Tier 2 is built |
 
 ### Sources
 

@@ -57,7 +57,9 @@ export interface DeploymentRecord {
   environment: string;
   deployment: string;
   commit: string;
-  event: 'ready' | 'failed' | 'rolled_back' | 'rollback_requested' | 'rollback_refused' | 'proposal_opened';
+  event: 'ready' | 'failed' | 'rolled_back' | 'rollback_requested' | 'rollback_refused' | 'proposal_opened' | 'drill' | 'drill_failed';
+  /** For a drill: the person who ran it. */
+  by?: string;
   /** For a rollback: the deployment the environment was returned to. */
   to?: string;
   /** For a proposal: the issue that was opened, when the host could open one. */
@@ -108,7 +110,17 @@ export interface OriginationRecord {
   reason?: string;
   at: string;
 }
-export type LedgerRecord = ReceiptRecord | OutcomeRecord | StandingRecord | DeploymentRecord | AuthorizationRecord | OriginationRecord;
+/** The factory is paused or resumed, with who and why (spec v0.2 section 10). */
+export interface PauseRecord {
+  kind: 'pause';
+  repo: string;
+  action: 'pause' | 'resume';
+  /** A person's name, or `factory` for an automatic pause. Only a person resumes. */
+  by: string;
+  reason: string;
+  at: string;
+}
+export type LedgerRecord = ReceiptRecord | OutcomeRecord | StandingRecord | DeploymentRecord | AuthorizationRecord | OriginationRecord | PauseRecord;
 export interface Stored<T> { seq: number; id: string; repo: string; at: string; record: T }
 
 /**
@@ -184,6 +196,17 @@ export class Ledger {
     return true;
   }
   deployments(repo?: string) { return this.backend.list<DeploymentRecord>('deployment', repo); }
+  /** A drill may be repeated on the same deployment, so each one is its own record. */
+  writeDrill(d: Omit<DeploymentRecord, 'kind' | 'event' | 'receipt_id'> & { event: 'drill' | 'drill_failed'; by: string }): void {
+    const n = this.backend.list('deployment', d.repo).length;
+    this.backend.append(d.repo, `${d.repo}#${d.environment}#${d.deployment}#${d.event}#${n}`, d.at, { kind: 'deployment', receipt_id: '', ...d });
+  }
+  writePause(p: Omit<PauseRecord, 'kind'>): string {
+    const id = `${p.repo}#pause#${this.backend.list('pause', p.repo).length}`;
+    this.backend.append(p.repo, id, p.at, { kind: 'pause', ...p });
+    return id;
+  }
+  pauses(repo?: string) { return this.backend.list<PauseRecord>('pause', repo); }
   writeAuthorization(a: Omit<AuthorizationRecord, 'kind'>): string {
     const id = `${a.repo}#${a.source}#${this.backend.list('authorization', a.repo).length}`;
     this.backend.append(a.repo, id, a.at, { kind: 'authorization', ...a });
