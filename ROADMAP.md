@@ -46,6 +46,10 @@ The specification leaves draft for its scope (A-3), and every M1 requirement is 
 - OpenSandbox as an optional Sandbox backend on Linux (I-2)
 - A proposal to the Agentic AI Foundation, using [governance/aaif-thesis.md](governance/aaif-thesis.md)
 
+## Proposed: version 0.2 of the specification
+
+[spec/oafactory-spec-v0.2-proposal.md](spec/oafactory-spec-v0.2-proposal.md) proposes work orders the factory raises itself from sources a person has authorized, deployment and production signals as outcomes, Tier 2 changes that may merge without a person, and the records a change-control audit asks for. It is a proposal: not reviewed, not implemented, and not yet placed in the milestones above. Its first step is the 0.5 milestone, earned mode live.
+
 ## Not planned for this version of the specification
 
-Changes spanning several repositories, monorepo ownership, deployment and production signals, and work orders the factory generates for itself.
+Changes spanning several repositories and monorepo ownership. Deployment, production signals and work orders the factory generates for itself are not in version 0.1; they are the subject of the 0.2 proposal above.
