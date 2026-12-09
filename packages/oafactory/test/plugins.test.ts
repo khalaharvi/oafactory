@@ -63,7 +63,7 @@ describe('loading plugins', () => {
     const load = (p: unknown) => loadPlugins(['x'], { importer: async () => ({ default: p }) });
     await expect(load(undefined)).rejects.toThrow(/must export an object/);
     await expect(load({ api: 1 })).rejects.toThrow(/has no `name`/);
-    await expect(load(plugin({ delivery: { vercel: 'nope' as never } }))).rejects.toThrow(/delivery adapter "vercel" must be a function/);
+    await expect(load(plugin({ delivery: { platform: 'nope' as never } }))).rejects.toThrow(/delivery adapter "platform" must be a function/);
     await expect(load(plugin({ signals: { depth: { read: async () => ({ value: 1, source: 's' }) } as never } }))).rejects.toThrow(/needs `read` and `judge`/);
     await expect(load(plugin({ runners: { agent: '' } }))).rejects.toThrow(/must be a shell command/);
     await expect(load(plugin({ runners: { 'Bad Name': 'x' } }))).rejects.toThrow(/must be lower-case/);

@@ -32,7 +32,7 @@ oafactory plugins
 
 `oafactory plugins` lists what is loaded and what each plugin adds.
 
-The repository's config names adapters, such as `use: vercel`. It never names plugins. So a change to a repository cannot make the factory load new code: only the person who runs the factory can. If a config names something no loaded plugin provides, `oafactory run` and `oafactory watch` stop with an error that says which name is missing.
+The repository's config names adapters, such as `use: my-platform`. It never names plugins. So a change to a repository cannot make the factory load new code: only the person who runs the factory can. If a config names something no loaded plugin provides, `oafactory run` and `oafactory watch` stop with an error that says which name is missing.
 
 ## Write a plugin
 
@@ -105,6 +105,6 @@ To add yours, open a pull request that adds a row to this table in `docs/guides/
 
 ## What is not here yet
 
-- No delivery adapter ships with OAFactory. The `vercel` and `npm` adapters the version 0.2 proposal names are not written.
+- No delivery adapter ships with OAFactory. The `npm` adapter the version 0.2 proposal names is not written.
 - A plugin is loaded by name. Nothing checks its version or its contents against a pinned hash; use your package manager's lockfile for that.
 - Nothing has been published to npm as a plugin, so the path from `npm install` to a loaded plugin has been run only with a local file.

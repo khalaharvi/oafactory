@@ -74,7 +74,7 @@ delivery:
   environments:
     - id: site
       kind: service
-      observe: { use: vercel, project: my-site }
+      observe: { use: my-platform, project: web }
       one_change_per_deployment: true
       signals:
         - { id: deploy, use: deployment_state }
