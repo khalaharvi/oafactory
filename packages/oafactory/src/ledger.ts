@@ -17,7 +17,22 @@ export function openDb(path: string): DatabaseSync {
 }
 
 export interface ReceiptRecord { kind: 'receipt'; statement: Statement; signed?: SignedReceipt }
-export type OutcomeResult = 'held' | 'reverted' | 'failed' | 'closed' | 'merge_refused';
+/**
+ * `rolled_back`, `suspect` and `not_delivered` are the delivery outcomes of
+ * spec v0.2 section 7. They are written only where `delivery` is configured.
+ */
+export type OutcomeResult = 'held' | 'reverted' | 'failed' | 'closed' | 'merge_refused' | 'rolled_back' | 'suspect' | 'not_delivered';
+/** What one environment showed for a change: "the environments it was judged on and the signals read for each". */
+export interface OutcomeEnvironment {
+  id: string;
+  deployment: string | null;
+  state?: string;
+  result: 'healthy' | 'unhealthy' | 'unknown' | 'pending' | 'not_delivered';
+  signals: Array<{ id: string; value: number | null; health: 'healthy' | 'unhealthy' | 'unknown'; source: string }>;
+  /** How many commits the deployment added over the one it replaced. Null when unknown. */
+  commits: number | null;
+  reason?: string;
+}
 export interface OutcomeRecord {
   kind: 'outcome';
   receipt_id: string;
@@ -32,6 +47,23 @@ export interface OutcomeRecord {
   merge_sha?: string;
   flaky: string[];
   note?: string;
+  environments?: OutcomeEnvironment[];
+  at: string;
+}
+/** Written by the Watcher when a deployment holding a watched change reaches a final state, or a rollback is requested. */
+export interface DeploymentRecord {
+  kind: 'deployment';
+  repo: string;
+  environment: string;
+  deployment: string;
+  commit: string;
+  event: 'ready' | 'failed' | 'rolled_back' | 'rollback_requested' | 'rollback_refused' | 'proposal_opened';
+  /** For a rollback: the deployment the environment was returned to. */
+  to?: string;
+  /** For a proposal: the issue that was opened, when the host could open one. */
+  issue?: number | null;
+  receipt_id: string;
+  note?: string;
   at: string;
 }
 export interface StandingRecord {
@@ -43,7 +75,7 @@ export interface StandingRecord {
   confirmed_by?: string;
   at: string;
 }
-export type LedgerRecord = ReceiptRecord | OutcomeRecord | StandingRecord;
+export type LedgerRecord = ReceiptRecord | OutcomeRecord | StandingRecord | DeploymentRecord;
 export interface Stored<T> { seq: number; id: string; repo: string; at: string; record: T }
 
 /**
@@ -111,6 +143,14 @@ export class Ledger {
     const n = this.backend.list('standing', s.repo).length;
     this.backend.append(s.repo, `${s.repo}#${s.tier}#${n}`, s.at, { kind: 'standing', ...s });
   }
+  /** One record per deployment and event. Returns false when it was already written. */
+  writeDeployment(d: Omit<DeploymentRecord, 'kind'>): boolean {
+    const id = `${d.repo}#${d.environment}#${d.deployment}#${d.event}`;
+    if (this.backend.get<DeploymentRecord>('deployment', id)) return false;
+    this.backend.append(d.repo, id, d.at, { kind: 'deployment', ...d });
+    return true;
+  }
+  deployments(repo?: string) { return this.backend.list<DeploymentRecord>('deployment', repo); }
   receipt(id: string) { return this.backend.get<ReceiptRecord>('receipt', id); }
   outcome(receiptId: string) { return this.backend.get<OutcomeRecord>('outcome', receiptId); }
   receipts(repo?: string) { return this.backend.list<ReceiptRecord>('receipt', repo); }

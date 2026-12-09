@@ -25,3 +25,5 @@ export * from './ready.js';
 export * from './init.js';
 export * from './probes.js';
 export * from './host/index.js';
+export * from './delivery/index.js';
+export * from './delivery/fake.js';

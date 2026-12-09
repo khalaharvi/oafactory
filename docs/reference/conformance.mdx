@@ -47,6 +47,19 @@ oafactory conformance --live --sandbox docker --image <your-image>
 
 Levels 2 and 3 run against an in-memory Git host that implements the same interface as the GitHub and GitLab adapters. C3.8 is checked with the local-key signer; Sigstore signing needs live services and is not part of the suite.
 
+## Level 5: Delivered (proposed)
+
+From the [proposal for version 0.2 of the specification](https://github.com/khalaharvi/oafactory/blob/main/spec/oafactory-spec-v0.2-proposal.md). Level 4 and the rest of level 5 are not implemented and have no tests.
+
+| ID | The factory passes when |
+|---|---|
+| C5.1 | A failed deployment containing one factory-merged change is rolled back, the change reverted, and standing removed |
+| C5.2 | A signal with no data never yields a `held` outcome |
+| C5.3 | A rolled-back deployment containing several changes marks each `suspect` and removes no standing by itself |
+| C5.4 | A change no environment received does not count toward promotion |
+
+These run in `conformance-delivery.test.ts` against the in-memory Git host and an in-memory delivery system. No real delivery system is involved.
+
 ## What passing does and does not tell you
 
 Passing the suite shows that the Gate's decision logic, the Ledger and the Harness behave as the spec requires. It does not show that the GitHub or GitLab adapter reports facts correctly from a live host, or that your Docker network is configured as an internal one. The live probes cover the second; the first is listed under [Status and limits](/reference/status).

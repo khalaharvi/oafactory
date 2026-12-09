@@ -178,6 +178,9 @@ export function explainReceipt(st: Statement, outcome?: OutcomeRecord): string {
       outcome.result === 'held' ? `It was merged by ${outcome.merged_by === 'factory' ? 'the factory' : 'a person'} and was still in place when the watch period ended.`
       : outcome.result === 'reverted' ? 'It was merged and later undone. An undone change takes away the factory\'s right to accept changes at this risk level.'
       : outcome.result === 'failed' ? 'It was merged by a person, and the checks then failed on the merged result.'
+      : outcome.result === 'rolled_back' ? 'It was merged and delivered, the place it was delivered to became unhealthy, and that delivery was undone. It was the only change in that delivery, so this takes away the factory\'s right to accept changes at this risk level.'
+      : outcome.result === 'suspect' ? 'It was merged and delivered together with other changes, and that delivery was undone. Nobody can tell from this which change was at fault, so it does not count for or against the factory.'
+      : outcome.result === 'not_delivered' ? 'It was merged, but it was not delivered anywhere during the watch period, so it does not count toward the factory earning more trust.'
       : outcome.result === 'closed' ? 'A person closed it without merging.'
       : 'The factory tried to merge it, but the change had moved on, so nothing was merged.';
     const agree = outcome.human === 'agree' ? ' The person agreed with the factory.' : outcome.human === 'disagree' ? ' The person disagreed with the factory.' : '';
