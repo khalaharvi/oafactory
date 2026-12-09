@@ -7,9 +7,11 @@ import { classify } from './classify.js';
 import { CONFIG_PATH, parseFactoryConfig, parseGatewayConfig, parseWorkOrder } from './config.js';
 import { demo } from './demo.js';
 import { run as sh } from './exec.js';
+import { graphContext, runnerContext } from './context.js';
 import { explainReceipt, explainWorkOrder } from './explain.js';
 import { Gateway } from './gateway.js';
 import { gate, type GateDeps } from './gate.js';
+import { GraphStore, contextEffect, describeNode, rulesForFiles, summarizeGraph, syncGraph, toJsonLd } from './graph.js';
 import { runWorkOrder, workOrderFromIssue } from './harness.js';
 import { detectHost, type Host } from './host/index.js';
 import { GATEWAY_EXAMPLE, init } from './init.js';
@@ -62,6 +64,10 @@ Inspect
   scoreboard [--json]          Accept rate, cost, escalations, agreement and reverts
   dashboard [--port <n>] [--evals <dir>]
                                A read-only dashboard of the Ledger and eval results on localhost (port 4170)
+  graph [--json]               The knowledge graph: rules, history, and where work went wrong
+  graph show <node-id>         One node and everything linked to it
+  graph export                 The whole graph and its ontology as JSON-LD
+  graph context <work-order.yaml>   The background a Runner would be given
   ledger export                Every record as JSON Lines
   ledger show <receipt-id>     One receipt
   transcript <run-id> [--json] Every model exchange of a run, recorded by the Gateway
@@ -124,7 +130,7 @@ async function hostFor(flags: Flags, role: 'HARNESS' | 'GATE' | 'WATCHER'): Prom
 
 function stores(flags: Flags) {
   const db = openDb((flags.ledger as string | undefined) ?? defaultLedgerPath());
-  return { ledger: new Ledger(db), store: new Store(db) };
+  return { db, ledger: new Ledger(db), store: new Store(db) };
 }
 
 async function signerFrom(flags: Flags): Promise<Signer | undefined> {
@@ -262,10 +268,16 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     const number = Number(args[0]);
     if (!Number.isInteger(number)) throw new Error('usage: oafactory gate <change number>');
     const host = await hostFor(flags, 'GATE');
-    const { ledger, store } = stores(flags);
+    const { db, ledger, store } = stores(flags);
     const deps: GateDeps = { host, ledger, store, signer: await signerFrom(flags) };
     const res = await gate(deps, number, { waitMs: Number(flags.wait ?? 0) * 60_000, comment: !flags['no-comment'] });
     const p = res.statement.predicate;
+    // After the decision, and never part of it: let the knowledge graph note which path rules this change matched.
+    try {
+      const text = await host.readFile(CONFIG_PATH, p.change.base);
+      const head = res.statement.subject[0]?.digest.gitCommit;
+      if (text !== null && head) new GraphStore(db).observeRules(host.repo, number, head, rulesForFiles(parseFactoryConfig(text), await host.listFiles(number)));
+    } catch { /* the graph is advice; failing to update it changes nothing */ }
     if (flags.json) out(JSON.stringify(res.statement, null, 2));
     else {
       out(`${p.decision.value.toUpperCase()}  tier ${p.tier.value}  receipt ${p.id}`);
@@ -277,7 +289,7 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
   },
 
   async run(args, flags) {
-    const { ledger, store } = stores(flags);
+    const { db, ledger, store } = stores(flags);
     const harnessHost = await hostFor(flags, 'HARNESS');
     const gateHost = await hostFor(flags, 'GATE');
     const base = await harnessHost.defaultBranch();
@@ -307,6 +319,8 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
         host: harnessHost, gate: { host: gateHost, ledger, store, signer: await signerFrom(flags) }, gateway,
         gatewayUrl: link.url, sandbox, transport: new GitTransport(harnessHost.cloneUrl(), token),
         gateOptions: { waitMs: Number(flags.wait ?? 30) * 60_000 }, log: err,
+        // Always present, so the graph learns from every run; --no-context only stops it telling the agents anything.
+        context: graphContext({ db, ledger, store, repo: harnessHost.repo, tell: !flags['no-context'] }),
       }, wo);
       if (flags.json) out(JSON.stringify(results.map((r) => ({ run: r.run.id, change: r.change, decision: r.gate?.decision ?? 'abandon', reason: r.gate?.statement.predicate.decision.reason ?? r.abandoned })), null, 2));
       else for (const r of results) out(`${r.run.id}  ${(r.gate?.decision ?? 'abandon').toUpperCase()}  ${r.change ? `change #${r.change}` : 'no change'}  ${r.gate?.statement.predicate.decision.reason ?? r.abandoned}`);
@@ -413,6 +427,37 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     out(`Cost per accepted change         ${usd(sb.cost_per_accepted_change)}`);
     out(`Escalations per accepted change  ${sb.escalations_per_accepted_change === null ? 'n/a' : sb.escalations_per_accepted_change.toFixed(2)}`);
     for (const t of sb.by_tier) out(`Tier ${t.tier}: would-merge ${t.would_merge}, merged ${t.merged}, held ${t.held}, reverted ${t.reverted}, agreement ${pct(t.agreement)}, revert rate ${pct(t.revert_rate)}`);
+    return 0;
+  },
+
+  async graph(args, flags) {
+    const host = await hostFor(flags, 'GATE');
+    const { db, ledger, store } = stores(flags);
+    const text = await host.readFile(CONFIG_PATH, await host.defaultBranch());
+    if (text === null) throw new Error(`${CONFIG_PATH} does not exist on the default branch; run \`oafactory init\` and merge it first`);
+    const config = parseFactoryConfig(text);
+    const { graph, rebuilt } = syncGraph({ db, ledger, store, repo: host.repo, config });
+    const [sub, target] = args;
+    if (sub === 'export') { out(JSON.stringify(toJsonLd(graph), null, 2)); return 0; }
+    if (sub === 'context') {
+      if (!target || !existsSync(resolve(target))) throw new Error('usage: oafactory graph context <work-order.yaml>');
+      out(runnerContext(graph, parseWorkOrder(await readFile(resolve(target), 'utf8'))));
+      return 0;
+    }
+    if (sub === 'show') {
+      const node = target ? graph.node(target) : undefined;
+      if (!node) throw new Error(`there is no node "${target ?? ''}" in the graph. Run \`oafactory graph --json\` to list node ids; they look like tier:1, check:test or receipt:0042-1.`);
+      if (flags.json) {
+        out(JSON.stringify({ ...node, out: graph.edges.filter((e) => e.from === node.id), in: graph.edges.filter((e) => e.to === node.id) }, null, 2));
+        return 0;
+      }
+      out(describeNode(graph, node.id)!);
+      return 0;
+    }
+    if (sub) throw new Error('usage: oafactory graph [--json] | show <node-id> | export | context <work-order.yaml>');
+    if (flags.json) { out(JSON.stringify({ repo: graph.repo, nodes: [...graph.nodes.values()], edges: graph.edges, context_effect: contextEffect(graph) }, null, 2)); return 0; }
+    out(summarizeGraph(graph));
+    out(rebuilt ? '\nRebuilt just now from the config and the Ledger.' : '\nAlready up to date with the config and the Ledger.');
     return 0;
   },
 
@@ -536,7 +581,7 @@ export async function main(argv: string[]): Promise<number> {
     args: argv, allowPositionals: true, strict: false,
     options: {
       json: { type: 'boolean' }, force: { type: 'boolean' }, live: { type: 'boolean' }, verbose: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
-      'no-comment': { type: 'boolean' }, 'merge-reverts': { type: 'boolean' },
+      'no-comment': { type: 'boolean' }, 'merge-reverts': { type: 'boolean' }, 'no-context': { type: 'boolean' },
       repo: { type: 'string' }, host: { type: 'string' }, ledger: { type: 'string' }, base: { type: 'string' }, scope: { type: 'string' }, wait: { type: 'string' },
       issue: { type: 'string' }, sandbox: { type: 'string' }, image: { type: 'string' }, network: { type: 'string' }, signer: { type: 'string' }, 'signing-key': { type: 'string' },
       'gateway-config': { type: 'string' }, listen: { type: 'string' }, every: { type: 'string' }, promote: { type: 'string' }, confirm: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' }, trials: { type: 'string' }, task: { type: 'string' }, baseline: { type: 'string' }, port: { type: 'string' }, evals: { type: 'string' },

@@ -75,7 +75,7 @@ describe('oafactory-mcp', () => {
   it('offers the drafting tools, and the run tool only when allowed', async () => {
     const p = project();
     const names = async (c: Client) => (await c.listTools()).tools.map((t) => t.name).sort();
-    expect(await names(await connect(p))).toEqual(['draft_work_order', 'explain_receipt', 'factory_overview', 'get_run', 'list_work_orders', 'save_work_order']);
+    expect(await names(await connect(p))).toEqual(['draft_work_order', 'explain_receipt', 'factory_graph', 'factory_overview', 'get_run', 'list_work_orders', 'save_work_order']);
     expect(await names(await connect(p, ['--allow-run']))).toContain('run_work_order');
 
     const tools = (await (await connect(p, ['--allow-run'])).listTools()).tools;
@@ -206,5 +206,72 @@ describe('run_work_order', () => {
     const twice = await invoke('run_work_order', { work_order_id: '0001' });
     expect(twice.isError).toBe(true);
     expect(twice.body).toMatch(/has already been run/);
+  });
+});
+
+describe('factory_graph', () => {
+  /** A project with one finished run: a docs change the factory would have accepted, later reverted. */
+  function withHistory() {
+    const p = project();
+    const db = openDb(p.ledger);
+    const ledger = new Ledger(db); const store = new Store(db);
+    const wo = { apiVersion: 'oafactory/v1alpha1', kind: 'WorkOrder' as const, id: '0007', requested_by: 'tester', intent: 'PLANTED-INTENT-TEXT', scope: { paths: ['docs/'] } };
+    store.putRun({ id: '0007-1', repo: 'acme/widgets', work_order: wo, attempt: 1, state: 'reverted', change: 12, base_sha: 'b', head_sha: 'h', runner: 'builtin', runner_model: 'anthropic/x', runner_family: 'anthropic',
+      reviewer: 'builtin', reviewer_model: 'openai/y', reviewer_family: 'openai', budget_usd: 1, budget_minutes: 10, started_at: null, ended_at: null });
+    ledger.writeReceipt({ _type: 'https://in-toto.io/Statement/v1', subject: [{ name: 'git+x', digest: { gitCommit: 'h' } }], predicateType: 'https://oafactory.org/receipt/v1alpha1',
+      predicate: { id: '0007-1', work_order: '0007', issued_at: '2026-01-01T00:00:00Z', change: { host: 'github', repo: 'acme/widgets', number: 12, base: 'b' },
+        run: { attempt: 1, runner: 'builtin', runner_model: 'anthropic/x', reviewer: 'builtin', reviewer_model: 'openai/y', cost_usd: 0.2, minutes: 3, state: 'escalated', audit: false },
+        tier: { value: 0, because: ['docs/PLANTED-FILE-NAME.md matched docs/**'] }, evidence: [{ kind: 'checks', met: true, source: 'github:check-runs' }, { kind: 'budget', met: true, source: 'gateway' }],
+        unverified: [], decision: { value: 'would_merge', mode: 'shadow', reason: 'Tier 0 bar met; shadow mode, so a person decides.' } } });
+    ledger.writeOutcome({ receipt_id: '0007-1', repo: 'acme/widgets', change: 12, tier: 0, result: 'reverted', merged_by: 'person', human: 'agree', flaky: [], at: '2026-01-02T00:00:00Z' });
+    db.close();
+    return p;
+  }
+
+  it('is offered as a read-only tool and summarises rules, history and checks', async () => {
+    const client = await connect(withHistory());
+    const tool = (await client.listTools()).tools.find((t) => t.name === 'factory_graph')!;
+    expect(tool.annotations?.readOnlyHint).toBe(true);
+    const { body, isError } = await call(client, 'factory_graph');
+    expect(isError).toBe(false);
+    expect(body).toContain('acme/widgets');
+    expect(body).toMatch(/docs\/\*\*\s+tier 0\s+tier\s+1 changes, 0 escalated, 1 reverted\s+went wrong 1x/);
+    expect(body).toMatch(/src\/\*\*\s+tier 1\s+tier\s+0 changes/);
+    expect(body).toMatch(/lint\s+tier 0, tier 1, tier 2, tier 3/);
+    expect(body).toContain('without context');
+  });
+
+  it('describes one node with its links, and says what to do about an unknown id', async () => {
+    const client = await connect(withHistory());
+    const receipt = (await call(client, 'factory_graph', { node: 'receipt:0007-1' })).body;
+    expect(receipt).toContain('receipt:0007-1  (Receipt)');
+    expect(receipt).toContain('-classified-> tier:0');
+    expect(receipt).toContain('-touched-> rule:tier:docs/**');
+    expect(receipt).toContain('<-resolves- outcome:0007-1');
+    expect((await call(client, 'factory_graph', { node: 'rule:tier:docs/**' })).body).toContain('-went_wrong_in-> outcome:0007-1  (inferred)');
+    const missing = await call(client, 'factory_graph', { node: 'tier:9' });
+    expect(missing.isError).toBe(true);
+    expect(missing.body).toContain('Call factory_graph with no arguments');
+  });
+
+  it('gives the background an agent would get for a scope, with nothing an agent or issue author wrote', async () => {
+    const client = await connect(withHistory());
+    const context = (await call(client, 'factory_graph', { scope: ['docs/'] })).body;
+    expect(context).toContain('`docs/**` is tier 0');
+    expect(context).not.toContain('`src/**`');
+    expect(context).toContain('Afterwards: 1 reverted after merging.');
+    for (const args of [{}, { node: 'receipt:0007-1' }, { node: 'workorder:0007' }, { scope: ['docs/'] }]) {
+      expect((await call(client, 'factory_graph', args)).body).not.toMatch(/PLANTED/);
+    }
+  });
+
+  it('stores nothing: the Ledger file gains no graph rows', async () => {
+    const p = withHistory();
+    await call(await connect(p), 'factory_graph');
+    const db = openDb(p.ledger);
+    const n = (db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name = 'graph_nodes'").get() as { n: number }).n;
+    const rows = n ? (db.prepare('SELECT COUNT(*) n FROM graph_nodes').get() as { n: number }).n : 0;
+    db.close();
+    expect(rows).toBe(0);
   });
 });
