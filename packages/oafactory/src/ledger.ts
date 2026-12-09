@@ -75,7 +75,40 @@ export interface StandingRecord {
   confirmed_by?: string;
   at: string;
 }
-export type LedgerRecord = ReceiptRecord | OutcomeRecord | StandingRecord | DeploymentRecord;
+/** A person's decision about a source, or the factory noting that one lapsed (spec v0.2 section 10). */
+export interface AuthorizationRecord {
+  kind: 'authorization';
+  repo: string;
+  source: string;
+  action: 'authorize' | 'revoke' | 'lapse';
+  /** The person, for authorize and revoke. `factory` for a lapse it noted itself. */
+  by: string;
+  /** The default-branch commit whose config the decision was made for. */
+  config_commit: string;
+  /** Fingerprint of the source's config entry. A different entry is a different source. */
+  entry: string;
+  reason?: string;
+  at: string;
+}
+/**
+ * What the Originator did with one trigger. Extension: the v0.2 proposal names
+ * no record for this, but without one a trigger could raise work twice and a
+ * limit could not be counted from the Ledger alone.
+ */
+export interface OriginationRecord {
+  kind: 'origination';
+  repo: string;
+  source: string | null;
+  /** Identifies the fact, so the same fact is acted on once. */
+  trigger_key: string;
+  trigger: Record<string, string | number>;
+  action: 'raised' | 'proposed';
+  work_order?: string;
+  issue?: number | null;
+  reason?: string;
+  at: string;
+}
+export type LedgerRecord = ReceiptRecord | OutcomeRecord | StandingRecord | DeploymentRecord | AuthorizationRecord | OriginationRecord;
 export interface Stored<T> { seq: number; id: string; repo: string; at: string; record: T }
 
 /**
@@ -151,6 +184,20 @@ export class Ledger {
     return true;
   }
   deployments(repo?: string) { return this.backend.list<DeploymentRecord>('deployment', repo); }
+  writeAuthorization(a: Omit<AuthorizationRecord, 'kind'>): string {
+    const id = `${a.repo}#${a.source}#${this.backend.list('authorization', a.repo).length}`;
+    this.backend.append(a.repo, id, a.at, { kind: 'authorization', ...a });
+    return id;
+  }
+  authorizations(repo?: string) { return this.backend.list<AuthorizationRecord>('authorization', repo); }
+  /** One record per trigger and source. Returns false when the trigger was already acted on. */
+  writeOrigination(o: Omit<OriginationRecord, 'kind'>): boolean {
+    const id = `${o.repo}#${o.source ?? '-'}#${o.trigger_key}`;
+    if (this.backend.get<OriginationRecord>('origination', id)) return false;
+    this.backend.append(o.repo, id, o.at, { kind: 'origination', ...o });
+    return true;
+  }
+  originations(repo?: string) { return this.backend.list<OriginationRecord>('origination', repo); }
   receipt(id: string) { return this.backend.get<ReceiptRecord>('receipt', id); }
   outcome(receiptId: string) { return this.backend.get<OutcomeRecord>('outcome', receiptId); }
   receipts(repo?: string) { return this.backend.list<ReceiptRecord>('receipt', repo); }

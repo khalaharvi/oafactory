@@ -5,6 +5,7 @@ import { collectEvidence, requiredEvidence, type CollectOptions } from './eviden
 import type { Change, Host } from './host/types.js';
 import { minutesBetween, type Ledger, type RunRow, type Store } from './ledger.js';
 import { buildStatement, renderReceiptComment, type ReceiptPredicate, type SignedReceipt, type Signer, type Statement } from './receipt.js';
+import { receiptOrigin } from './originate.js';
 import { hasStanding } from './standing.js';
 import type { DecisionValue, Evidence, EvidenceKind, RunState, Tier } from './types.js';
 
@@ -174,6 +175,8 @@ async function evaluate(deps: GateDeps, number: number, opts: GateOptions): Prom
     id: receiptId(ledger, run, change),
     work_order: run?.work_order.id ?? null,
     issued_at: now.toISOString(),
+    // Recorded, never read by the decision: "A self-raised change MUST be classified and gated exactly as any other change."
+    ...receiptOrigin(ledger, host.repo, run?.work_order),
     change: { host: host.kind, repo: host.repo, number, base: change.baseSha },
     run: runBlock(run, config, cost, now, state, decision.audit),
     tier: { value: cls.tier, because: cls.because },
@@ -215,6 +218,7 @@ export function recordAbandoned(deps: Pick<GateDeps, 'host' | 'ledger' | 'store'
   const ended = deps.store.updateRun(run.id, { state: 'abandoned', ended_at: run.ended_at ?? now.toISOString() });
   const predicate: ReceiptPredicate = {
     id: run.id, work_order: run.work_order.id, issued_at: now.toISOString(),
+    ...receiptOrigin(deps.ledger, deps.host.repo, run.work_order),
     change: { host: deps.host.kind, repo: deps.host.repo, number: run.change, base: baseSha },
     run: runBlock(ended, config, usage.cost_usd, now, 'abandoned', false),
     tier: { value: config.tiers.default, because: ['run abandoned before classification'] },

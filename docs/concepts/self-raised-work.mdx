@@ -1,0 +1,115 @@
+---
+title: Self-raised work
+description: How the factory starts work on its own from a failing check or an undone change, what a person authorizes, and what it may only propose.
+---
+
+In version 0.1 every work order comes from a person. That keeps people in charge, and it also means a failing check on the default branch waits until somebody notices it and writes the request. With `sources` in the config, the factory can write that request itself, inside limits a person set once.
+
+<Note>
+Self-raised work comes from the [proposal for version 0.2 of the specification](https://github.com/khalaharvi/oafactory/blob/main/spec/oafactory-spec-v0.2-proposal.md), sections 4 and 5. It does nothing unless the config has `sources` and a person has authorized them. It has been tested against the in-memory Git host only. See [Status](/reference/status).
+</Note>
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Source | A named entry in the config that may raise work orders: what triggers it, which paths its work may touch, its budget and its limits |
+| Trigger | A fact the factory read for itself, such as "the required check `test` failed at commit `ab12cd3` on the default branch" |
+| Authorization | A Ledger record in which a named person allows one source to raise work, for the config as it stood at one commit |
+| Originator | The part of the factory that reads triggers and raises work orders. It has its own credential and cannot merge |
+| Proposal | An issue the factory opens to say "this work exists and I may not start it". It authorizes nothing |
+
+## What a person does, and what the factory does
+
+A person does two things, once each:
+
+1. Adds a source to `.oafactory/factory.yaml`. This is a change to the factory config, so it is Tier 3 and a person reviews it.
+2. Authorizes it: `oafactory sources authorize fix-checks --confirm <your name>`.
+
+After that, `oafactory originate` raises a work order each time the source's trigger happens. Nobody approves each one. The change that results is still classified and gated like any other, so authorizing a source does not let anything merge that could not merge before.
+
+```yaml
+sources:
+  - id: fix-checks
+    on: check_failed
+    scope: { paths: ["src/", "tests/"] }
+    budget: { usd_per_run: 1.00, minutes_per_run: 15 }
+    limits: { per_day: 2, usd_per_week: 10 }
+    review_days: 90
+```
+
+```bash
+oafactory sources                                   # what is configured, and whether it is authorized
+oafactory sources authorize fix-checks --confirm krishna
+oafactory originate                                 # one pass; add --every 15 to repeat
+oafactory run ~/.oafactory/work-orders/<repo>/src-fix-checks-<id>.yaml
+```
+
+`originate` writes the work order to a file and records it in the Ledger. It does not run it. Running is the Harness's job, with the Harness's credential: `oafactory run <file>`. To have no person in that step, schedule both commands.
+
+## Triggers
+
+| `on` | Happens when | Fields put into the work order |
+|---|---|---|
+| `check_failed` | A required check has failed at the head of the default branch | check name, commit |
+| `check_flaky` | The Watcher has recorded the same check as flaky 3 times | check name, count |
+| `revert_followup` | The Watcher reverted a change the factory merged | change number, receipt id |
+| `rollback_followup` | The Watcher rolled back a change the factory merged | change number, receipt id |
+
+The Originator reads check results from the Git host and outcomes from the Ledger. Text in an issue, a comment, a log or a commit message is never a trigger.
+
+## What a trigger cannot do
+
+A failing check is partly under an attacker's control: anyone who can get a commit merged can choose its message and what its tests print. So a trigger decides only that work is raised, never what the work is.
+
+- The work order's `scope` and `budget` are the source's. Nothing in the trigger changes them.
+- The `intent` is fixed wording for the kind of trigger, with the fields from the table filled in. Each field must match a pattern for its kind: a check name, a commit SHA, a receipt id. A field that does not match raises nothing.
+- Log output, error messages, commit messages and issue text are never copied into the intent.
+
+The Runner still reads the repository while it works, as it does for any work order. What this rule removes is a way to hand the Runner instructions through the request itself.
+
+## When an authorization ends
+
+A source raises nothing unless its authorization is current. It stops being current when:
+
+- the source's entry in the config changes in any way, including its scope, budget or limits
+- `review_days` have passed since it was given (default 90)
+- a person revokes it: `oafactory sources revoke <id> --confirm <name>`
+- a change the source raised is reverted or rolled back. The factory records this itself and the source stops
+- the source's scope overlaps a protected path, for example because `protected` grew
+
+In each case a person authorizes it again, or it stays stopped. A source whose scope includes a protected path cannot be authorized at all.
+
+## Limits
+
+| Limit | Where | Default |
+|---|---|---|
+| Work orders per day, per source | `sources[].limits.per_day` | none, required |
+| Dollars per week, per source | `sources[].limits.usd_per_week` | none, required |
+| Work orders per day, all sources together | `autonomy.self_raised.per_day` | 5 |
+| Proposals about protected paths per week | `autonomy.self_raised.protected_proposals_per_week` | 1 |
+
+A trigger is acted on once. A check that is still failing on a later commit, while the first work order for it has no receipt yet, raises nothing new. A source at a limit raises nothing and opens a proposal saying which limit stopped it.
+
+## Proposals
+
+The factory opens a proposal, and raises no work order, when:
+
+- redoing an undone change would need a protected path (the change was Tier 3)
+- the undone change was itself a follow-up. A follow-up gets one attempt
+- a limit stopped the source
+- a trigger happened and no source is configured for it
+
+A proposal is an issue with the same fixed wording, labelled `oafactory-proposal`. The factory never applies the `oafactory` work label, so a proposal becomes work only when a maintainer decides so. If the Git host adapter cannot open issues, the proposal is recorded in the Ledger and shown in the command's output.
+
+## What the receipt says
+
+Every receipt for a run with a work order now has an `origin`: either the person who requested it, or the source and the trigger's fields. A source's receipt also has `authorization`: the Ledger record, the person who gave it, and when.
+
+The Gate does not read `origin`. A self-raised change gets the same tier and needs the same evidence as the same change from a person, and it merges on its own only where the tier already has standing. A work order that claims a source the Ledger has no record of raising it is recorded as a person's.
+
+## Credentials
+
+The Originator has a fourth credential, `OAFACTORY_ORIGINATOR_TOKEN`, which needs to read the repository and its checks and to open issues. `oafactory originate` refuses to start without it, or when it equals the Harness, Gate or Watcher token. It is never passed into the Sandbox or to a plugin.
+
+Authorizing and revoking are done by a person at the command line and are written to the Ledger with the name given to `--confirm`. As with promotion, OAFactory records that name and does not check who typed it. Who can run the command is decided by who can write to the Ledger.

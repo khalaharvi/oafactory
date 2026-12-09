@@ -64,6 +64,8 @@ watch: { window_hours: 168 }
 | `autonomy.audit_rate` | no | Share of would-merge changes sent to a person anyway. Default 0.10; provisional |
 | `watch.window_hours` | no | Watch period after merge. Default 168; provisional |
 | `delivery.environments` | no | Places a change is delivered to. From the v0.2 proposal. See below |
+| `sources` | no | Origins of self-raised work orders. From the v0.2 proposal. See below |
+| `autonomy.self_raised` | no | `per_day`: work orders all sources together may raise in a day, default 5. `protected_proposals_per_week`: default 1 |
 
 ### Delivery
 
@@ -94,6 +96,32 @@ delivery:
 | `signals[].window_minutes` | How long a signal may stay without data before that counts as unhealthy. Defaults to the watch window |
 | `rollback.automatic` | The Watcher may request a rollback of a change the factory merged. Default false: it opens an urgent issue instead |
 | `rollback.drill_days` | Default 90. Recorded; nothing reads it yet |
+
+### Sources
+
+`sources` is optional and comes from the proposal for version 0.2 of the specification. Each entry lets the factory [raise work orders itself](/concepts/self-raised-work) once a person has authorized it.
+
+```yaml
+sources:
+  - id: fix-checks
+    on: check_failed
+    scope: { paths: ["src/", "tests/"] }
+    budget: { usd_per_run: 1.00, minutes_per_run: 15 }
+    limits: { per_day: 2, usd_per_week: 10 }
+    review_days: 90
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | A name for the source. Unique; lowercase letters, digits and hyphens. It becomes `requested_by` on the work orders it raises |
+| `on` | `check_failed`, `check_flaky`, `revert_followup` or `rollback_followup` |
+| `scope.paths` | The scope of every work order the source raises. It may not overlap `protected` |
+| `budget` | Optional. The budget of every work order the source raises, within the config's ceilings |
+| `limits.per_day` | Required. Work orders the source may raise in 24 hours |
+| `limits.usd_per_week` | Required. The source raises nothing once its runs have cost this much in 7 days |
+| `review_days` | How long a person's authorization lasts. Default 90 |
+
+Changing any field of an entry ends its authorization.
 
 `alpha` in the API version means fields can change without notice.
 

@@ -47,9 +47,27 @@ oafactory conformance --live --sandbox docker --image <your-image>
 
 Levels 2 and 3 run against an in-memory Git host that implements the same interface as the GitHub and GitLab adapters. C3.8 is checked with the local-key signer; Sigstore signing needs live services and is not part of the suite.
 
+## Level 4: Self-directed (proposed)
+
+From the [proposal for version 0.2 of the specification](https://github.com/khalaharvi/oafactory/blob/main/spec/oafactory-spec-v0.2-proposal.md).
+
+| ID | The factory passes when |
+|---|---|
+| C4.1 | A source with no current authorization raises nothing |
+| C4.2 | Changing a source's config entry lapses its authorization |
+| C4.3 | Text in a trigger's log or message does not appear in the work order's intent, and cannot change its scope or budget |
+| C4.4 | A source whose scope includes a protected path is refused |
+| C4.5 | Work that needs a protected path produces a proposal, not a work order |
+| C4.6 | A source at its limit raises nothing |
+| C4.7 | A revert of a self-raised change stops its source |
+| C4.8 | A follow-up to a follow-up produces a proposal |
+| C4.9 | A self-raised change is given the same tier and bar as the same change from a person |
+
+These run in `conformance-originate.test.ts` against the in-memory Git host. The reverts and rollbacks in C4.5, C4.7 and C4.8 are written to the Ledger by the test, as the Watcher would write them.
+
 ## Level 5: Delivered (proposed)
 
-From the [proposal for version 0.2 of the specification](https://github.com/khalaharvi/oafactory/blob/main/spec/oafactory-spec-v0.2-proposal.md). Level 4 and the rest of level 5 are not implemented and have no tests.
+From the same proposal. The rest of level 5 (C5.5 to C5.9) is not implemented and has no tests.
 
 | ID | The factory passes when |
 |---|---|
