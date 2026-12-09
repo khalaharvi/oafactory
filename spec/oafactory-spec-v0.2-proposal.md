@@ -73,7 +73,7 @@ delivery:
   environments:
     - id: site
       kind: service
-      observe: { use: vercel, project: oafactory }
+      observe: { use: my-platform, project: web }
       one_change_per_deployment: true
       signals:
         - { id: deploy, use: deployment_state }
@@ -155,7 +155,7 @@ One implementation per delivery system, beside the Host interface of v0.1 sectio
 
 - For a `package` environment a deployment is a published version, and a rollback moves the default install tag back to the last healthy version and marks the bad one deprecated. A registry that does not allow withdrawal is not a reason to claim more.
 - A signal with no data is `unknown`. `unknown` is never healthy.
-- Adapters named in v0.2: `vercel` for a service, `npm` for a package. Others sit behind the same four verbs.
+- Adapter named in v0.2: `npm` for a package. v0.2 names no adapter for a service; each sits behind the same four verbs.
 
 ## 7. Delivery outcomes and the Watcher
 
@@ -334,6 +334,7 @@ Informative. What "production" means for OAFactory itself, as decided by its mai
 | Environment | Kind | Delivers | Signals to start with |
 |---|---|---|---|
 | `packages` | package | `oafactory` and `oafactory-mcp` on npm, which carry the CLI, the dashboard and the MCP server | The published version installs into an empty directory; `oafactory --version` and `oafactory demo` succeed from the installed package; the MCP server lists its tools |
-| `site` | service | `apps/web` on Vercel, including `/docs` | Deployment state; the home page and a docs page return 200 |
+
+The documentation site (`apps/web`, hosted on Vercel) is not an environment. It is where the docs are published, not part of the product, so no deployment of it earns or removes standing.
 
 The decision core, the config, CI and instruction files stay Tier 3 here. The factory may open proposals about them as issues, and may not raise work against them.
