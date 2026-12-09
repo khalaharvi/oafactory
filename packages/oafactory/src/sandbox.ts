@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { exec, shell, type ExecResult } from './exec.js';
 
@@ -120,6 +121,22 @@ export function isLocalAddress(ip: string, interfaces: ReturnType<typeof network
   return Object.values(interfaces).some((list) => (list ?? []).some((i) => i.address === ip));
 }
 
+/**
+ * Whether this machine can listen on an address. This, not the interface list, decides whether the
+ * Gateway can sit on the internal network's gateway address. On Linux a freshly created Docker
+ * bridge has its address but no carrier until a container joins, and Node's interface list leaves
+ * out interfaces that are not running, so the list wrongly says the address is elsewhere. Found by
+ * the Linux CI probe. On Docker Desktop the address really is elsewhere, in the VM, and binding
+ * fails with EADDRNOTAVAIL.
+ */
+export function canListenOn(ip: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.once('error', () => resolve(false));
+    server.listen(0, ip, () => server.close(() => resolve(true)));
+  });
+}
+
 /** How the Sandbox reaches the Gateway: where the Gateway listens, and the URL the Worker is given once it does. */
 export interface GatewayRoute {
   listenHost: string;
@@ -214,10 +231,10 @@ export async function startRelay(o: RelayOptions): Promise<{ address: string; po
 export const RELAY_IMAGE = 'node:26-slim';
 export function relayImage(env: NodeJS.ProcessEnv = process.env): string { return env.OAFACTORY_RELAY_IMAGE || RELAY_IMAGE; }
 
-export async function dockerGatewayRoute(o: { network: string; image?: string; docker?: string; run?: DockerCli; isLocal?: (ip: string) => boolean }): Promise<GatewayRoute> {
+export async function dockerGatewayRoute(o: { network: string; image?: string; docker?: string; run?: DockerCli; isLocal?: (ip: string) => boolean | Promise<boolean> }): Promise<GatewayRoute> {
   const run = o.run ?? dockerCli(o.docker ?? 'docker');
   const gatewayIp = await ensureNetwork(o.network, o.docker, run);
-  if ((o.isLocal ?? isLocalAddress)(gatewayIp)) {
+  if (await (o.isLocal ?? canListenOn)(gatewayIp)) {
     return { listenHost: gatewayIp, connect: async (port) => ({ url: `http://${gatewayIp}:${port}`, close: async () => {} }) };
   }
   return {
