@@ -71,6 +71,11 @@ export interface Host {
   commitsAfter(branch: string, sha: string): Promise<CommitInfo[]>;
   /** Create a branch holding the revert of `mergeSha` and open a change for it. */
   openRevert(mergeSha: string, title: string, body: string): Promise<number>;
+  /**
+   * Open an issue. Optional: the Watcher uses it for the proposals of spec
+   * v0.2 section 7, and falls back to a comment on the change when it is missing.
+   */
+  openIssue?(input: { title: string; body: string; labels?: string[] }): Promise<number>;
   /** URL of a clone source, without credentials. */
   cloneUrl(): string;
 }

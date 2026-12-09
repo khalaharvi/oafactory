@@ -51,12 +51,14 @@ export interface PromotionStatus {
 export function promotionStatus(ledger: Ledger, config: FactoryConfig, repo: string, tier: 0 | 1): PromotionStatus {
   const rule = config.autonomy.promote[tier === 0 ? '0' : '1'];
   const resolved = resolvedWouldMerge(ledger, repo, tier);
-  const merged = resolved.filter((r) => r.outcome.merged_by !== null);
+  // Spec v0.2 section 9: "Held means delivered. `not_delivered` and `suspect` do not count."
+  // They are left out of the window, so they neither help nor block promotion.
+  const merged = resolved.filter((r) => r.outcome.merged_by !== null && r.outcome.result !== 'not_delivered' && r.outcome.result !== 'suspect');
   const window = merged.slice(-rule.after_held);
   const firstSeq = window[0]?.receipt.seq ?? Infinity;
   const span = resolved.filter((r) => r.receipt.seq >= firstSeq);
   const held = window.filter((r) => r.outcome.result === 'held').length;
-  const reverts = window.filter((r) => r.outcome.result === 'reverted').length;
+  const reverts = window.filter((r) => r.outcome.result === 'reverted' || r.outcome.result === 'rolled_back').length;
   const failed = window.filter((r) => r.outcome.result === 'failed').length;
   const agreement = agreementRate(span);
   const standing = hasStanding(ledger, repo, tier);
@@ -98,8 +100,10 @@ export function applyOutcome(ledger: Ledger, config: FactoryConfig, outcome: Out
     ledger.writeStanding({ repo: outcome.repo, tier, standing: false, reason, at: outcome.at });
     lost.push(tier);
   };
-  if (outcome.result === 'reverted' && outcome.merged_by === 'factory') {
-    for (let t = outcome.tier; t <= 3; t++) demote(t as Tier, `demoted: change ${outcome.change} (receipt ${outcome.receipt_id}) was reverted`);
+  // Spec v0.2 section 9: "`rolled_back` demotes exactly as `reverted` does." `suspect` removes nothing by itself.
+  if ((outcome.result === 'reverted' || outcome.result === 'rolled_back') && outcome.merged_by === 'factory') {
+    const what = outcome.result === 'reverted' ? 'reverted' : 'rolled back';
+    for (let t = outcome.tier; t <= 3; t++) demote(t as Tier, `demoted: change ${outcome.change} (receipt ${outcome.receipt_id}) was ${what}`);
   }
   if (outcome.human !== null && (outcome.tier === 0 || outcome.tier === 1) && hasStanding(ledger, outcome.repo, outcome.tier)) {
     const rule = config.autonomy.promote[outcome.tier === 0 ? '0' : '1'];

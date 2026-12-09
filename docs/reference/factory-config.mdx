@@ -63,6 +63,36 @@ watch: { window_hours: 168 }
 | `autonomy.promote` | no | Thresholds per tier. Defaults as shown; provisional |
 | `autonomy.audit_rate` | no | Share of would-merge changes sent to a person anyway. Default 0.10; provisional |
 | `watch.window_hours` | no | Watch period after merge. Default 168; provisional |
+| `delivery.environments` | no | Places a change is delivered to. From the v0.2 proposal. See below |
+
+### Delivery
+
+`delivery` is optional and comes from the proposal for version 0.2 of the specification. With it, the Watcher also asks whether each merged change was delivered and stayed healthy. No adapter for a real delivery system exists yet, so `oafactory watch` stops with an error on a config that has it. See [Status](/reference/status).
+
+```yaml
+delivery:
+  environments:
+    - id: site
+      kind: service
+      observe: { use: vercel, project: my-site }
+      one_change_per_deployment: true
+      signals:
+        - { id: deploy, use: deployment_state }
+        - { id: home, use: http, url: "https://example.com/", expect_status: 200 }
+        - { id: errors, use: error_rate, max: 0.01, window_minutes: 30 }
+      rollback: { automatic: true }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | A name for the environment. Unique |
+| `kind` | `service` or `package` |
+| `observe.use` | The Delivery adapter that reads this environment. Other keys under `observe` are passed to it |
+| `one_change_per_deployment` | The pipeline deploys each merge on its own. Default false. Recorded; nothing reads it until Tier 2 is built |
+| `signals` | What healthy means. `deployment_state` is healthy when the deployment is ready. `http` needs `url` and compares the status with `expect_status` (default 200). `error_rate` needs `max`. A signal with no data is unknown, and unknown is never healthy |
+| `signals[].window_minutes` | How long a signal may stay without data before that counts as unhealthy. Defaults to the watch window |
+| `rollback.automatic` | The Watcher may request a rollback of a change the factory merged. Default false: it opens an urgent issue instead |
+| `rollback.drill_days` | Default 90. Recorded; nothing reads it yet |
 
 `alpha` in the API version means fields can change without notice.
 

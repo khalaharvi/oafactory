@@ -33,6 +33,35 @@ export const DEFAULT_PROMOTE = {
   '1': { after_held: 50, min_agreement: 0.95, max_reverts: 0 },
 } as const;
 
+/**
+ * Spec v0.2 section 3: what "healthy" means for an environment. The thresholds
+ * live here, in the base-branch config, outside the Worker's reach.
+ */
+const signal = z.object({
+  id: z.string().min(1),
+  use: z.enum(['deployment_state', 'http', 'error_rate']),
+  url: z.string().url().optional(),
+  expect_status: z.number().int().default(200),
+  max: z.number().min(0).optional(),
+  window_minutes: z.number().positive().optional(),
+}).strict().superRefine((s, ctx) => {
+  if (s.use === 'http' && !s.url) ctx.addIssue({ code: 'custom', message: 'an http signal needs a url' });
+  if (s.use === 'error_rate' && s.max === undefined) ctx.addIssue({ code: 'custom', message: 'an error_rate signal needs max' });
+});
+const environment = z.object({
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
+  kind: z.enum(['service', 'package']),
+  /** The Delivery adapter that reads this environment, and whatever it needs to find it. */
+  observe: z.object({ use: z.string().min(1) }).passthrough(),
+  one_change_per_deployment: z.boolean().default(false),
+  signals: z.array(signal).default([]),
+  rollback: z.object({ automatic: z.boolean().default(false), drill_days: z.number().positive().default(90) })
+    .strict().default({ automatic: false, drill_days: 90 }),
+}).strict();
+const delivery = z.object({
+  environments: z.array(environment).min(1).refine((e) => new Set(e.map((x) => x.id)).size === e.length, 'environment ids must be unique'),
+}).strict();
+
 export const factorySchema = z.object({
   apiVersion: z.literal(API_VERSION),
   kind: z.literal('Factory'),
@@ -62,6 +91,7 @@ export const factorySchema = z.object({
     audit_rate: z.number().min(0).max(1).default(0.1),
   }).strict(),
   watch: z.object({ window_hours: z.number().positive().default(168) }).strict().default({ window_hours: 168 }),
+  delivery: delivery.optional(),
 }).strict();
 
 export type FactoryConfig = z.infer<typeof factorySchema>;

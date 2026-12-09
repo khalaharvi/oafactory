@@ -154,6 +154,11 @@ export class GitHubHost implements Host {
     await this.post('POST', `repos/${this.repo}/issues/${this.id(number)}/comments`, { body });
   }
 
+  async openIssue(input: { title: string; body: string; labels?: string[] }): Promise<number> {
+    const issue = await this.post<{ number: number }>('POST', `repos/${this.repo}/issues`, { title: input.title, body: input.body, labels: input.labels ?? [] });
+    return issue.number;
+  }
+
   async openChange(input: { head: string; base: string; title: string; body: string }): Promise<number> {
     const pr = await this.post<{ number: number }>('POST', `repos/${this.repo}/pulls`, input);
     return pr.number;

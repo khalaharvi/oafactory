@@ -129,6 +129,11 @@ export class GitLabHost implements Host {
     await run('glab', ['api', '-X', 'POST', `projects/${this.id}/merge_requests/${number}/notes`, '-f', `body=${body}`], { env: this.opts.env });
   }
 
+  async openIssue(input: { title: string; body: string; labels?: string[] }): Promise<number> {
+    const i = await this.api<{ iid: number }>(`projects/${this.id}/issues`, ['-X', 'POST', '-f', `title=${input.title}`, '-f', `description=${input.body}`, ...(input.labels?.length ? ['-f', `labels=${input.labels.join(',')}`] : [])]);
+    return i.iid;
+  }
+
   async openChange(input: { head: string; base: string; title: string; body: string }): Promise<number> {
     const m = await this.api<{ iid: number }>(`projects/${this.id}/merge_requests`, ['-X', 'POST', '-f', `source_branch=${input.head}`, '-f', `target_branch=${input.base}`, '-f', `title=${input.title}`, '-f', `description=${input.body}`]);
     return m.iid;

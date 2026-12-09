@@ -50,6 +50,17 @@ Audited changes keep the agreement rate current. If agreement over recent audite
 
 One revert of a factory-merged change removes standing at that tier and every tier above it. A revert by a person that references the merge commit counts the same as one opened by the Watcher. Standing returns only through promotion.
 
+### With delivery configured
+
+Where the config has `delivery` (a proposed addition, see [Status](/reference/status)), merging and staying merged is not enough.
+
+| Outcome | Meaning | Effect on standing |
+|---|---|---|
+| `held` | Stayed merged for the watch window, and every environment that received it stayed healthy | Counts toward promotion |
+| `rolled_back` | A deployment containing only this change was rolled back | Removes standing at that tier and above, as a revert does |
+| `suspect` | A deployment containing this change and others was rolled back | None. It is left out of the promotion window |
+| `not_delivered` | No environment received it within the watch window | None. It is left out of the promotion window |
+
 ## How this implementation reads the spec
 
 The spec says a tier is promoted when "its last `after_held` `would_merge` changes all ended `held`" and also sets a minimum agreement rate below 1.0. A change a person closed never ends `held`, so the two conditions cannot both be read literally. This implementation uses:

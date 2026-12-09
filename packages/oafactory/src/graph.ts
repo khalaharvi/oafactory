@@ -334,7 +334,7 @@ export function buildGraph(input: GraphInput): Graph {
 
 /** An outcome that says the change should not have gone through as it was. */
 export function wentWrong(outcome: GraphNode): boolean {
-  return outcome.props.result === 'reverted' || outcome.props.result === 'failed' || outcome.props.human === 'disagree';
+  return outcome.props.result === 'reverted' || outcome.props.result === 'rolled_back' || outcome.props.result === 'failed' || outcome.props.human === 'disagree';
 }
 
 /** Add the inferred relations. Each is a fixed rule over asserted edges; no model is involved. */
@@ -376,7 +376,7 @@ export function historyOf(g: Graph, receipts: GraphNode[]): History {
     else if (d === 'abandon') h.abandoned += 1;
     for (const e of g.out(r.id, 'missed')) h.missed[e.label] = (h.missed[e.label] ?? 0) + 1;
     for (const o of g.in(r.id, 'resolves')) {
-      if (o.props.result === 'reverted') h.reverted += 1;
+      if (o.props.result === 'reverted' || o.props.result === 'rolled_back') h.reverted += 1;
       if (o.props.result === 'failed') h.failed_watch += 1;
       if (o.props.human === 'disagree') h.disagreed += 1;
       if (o.props.human === 'agree') h.agreed += 1;

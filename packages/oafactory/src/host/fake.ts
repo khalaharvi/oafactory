@@ -22,6 +22,7 @@ export class FakeHost implements Host {
   private next = 1;
   clock = Date.parse('2026-01-01T00:00:00Z');
   comments: Array<{ number: number; body: string }> = [];
+  opened: Array<{ number: number; title: string; body: string; labels: string[] }> = [];
   reruns: Array<{ sha: string; name: string }> = [];
   /** Called when a check is rerun; return the new conclusion. Defaults to `success`. */
   onRerun: (sha: string, name: string) => 'success' | 'failure' | 'pending' = () => 'success';
@@ -163,6 +164,11 @@ export class FakeHost implements Host {
   }
   async getTestReport(sha: string): Promise<TestReport | null> { return this.reports.get(sha) ?? null; }
   async comment(number: number, body: string): Promise<void> { this.comments.push({ number, body }); }
+  async openIssue(input: { title: string; body: string; labels?: string[] }): Promise<number> {
+    const number = this.next++;
+    this.opened.push({ number, title: input.title, body: input.body, labels: input.labels ?? [] });
+    return number;
+  }
   async openChange(input: { head: string; base: string; title: string; body: string }): Promise<number> {
     return this.createChange(input.head, input.base, input.title, input.body, 'oafactory-harness');
   }

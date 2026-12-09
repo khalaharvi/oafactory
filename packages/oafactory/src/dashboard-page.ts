@@ -259,7 +259,7 @@ export const DASHBOARD_JS = `'use strict';
     return isNaN(d) ? iso : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   }
   var DECISION = { merge: ['Merged by the factory', 'ok'], would_merge: ['Would merge', 'ok'], escalate: ['Sent to a person', 'warn'], abandon: ['Abandoned', 'stop'] };
-  var OUTCOME = { held: ['Held', 'ok'], reverted: ['Reverted', 'stop'], failed: ['Failed after merge', 'stop'], closed: ['Closed unmerged', ''], merge_refused: ['Merge refused', 'warn'] };
+  var OUTCOME = { held: ['Held', 'ok'], reverted: ['Reverted', 'stop'], failed: ['Failed after merge', 'stop'], closed: ['Closed unmerged', ''], merge_refused: ['Merge refused', 'warn'], rolled_back: ['Rolled back', 'stop'], suspect: ['Suspect', 'warn'], not_delivered: ['Not delivered', ''] };
   function tag(text, tone) { return el('span', { class: 'tag ' + (tone || ''), text: text }); }
   function cmd(command, comment) {
     return el('div', null, [el('span', { class: 'prompt', text: '$' }), command, comment ? el('span', { class: 'comment', text: '  # ' + comment }) : null]);
