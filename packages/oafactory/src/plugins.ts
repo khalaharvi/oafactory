@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { FactoryConfig } from './config.js';
 import type { Delivery, Deployment, Environment, Health, Signal, SignalReading } from './delivery/index.js';
+import { npmPlugin } from './delivery/npm.js';
 
 /** The version of the plugin contract. A plugin states the one it was written for. */
 export const PLUGIN_API = 1;
@@ -49,20 +50,28 @@ const LABEL: Record<Kind, string> = { delivery: 'delivery adapter', signals: 'si
 
 /** Names the factory defines itself. A plugin may add names, never replace these. */
 export const RESERVED: Record<Kind, string[]> = {
-  delivery: [],
-  signals: ['deployment_state', 'http', 'error_rate'],
+  delivery: ['npm'],
+  signals: ['deployment_state', 'http', 'error_rate', 'npm-install'],
   runners: ['builtin', 'command', 'mini-swe-agent', 'claude-code', 'pi', 'codex'],
   reviewers: ['builtin', 'command'],
 };
 
 export class PluginError extends Error {}
 
+/** Plugins that ship with OAFactory. Always loaded; their names are reserved. */
+const BUNDLED: Plugin[] = [npmPlugin];
+
 /** Everything the loaded plugins provide, with the plugin each name came from. */
 export class PluginRegistry {
   readonly plugins: Plugin[] = [];
   private owner = new Map<string, string>();
 
-  constructor(plugins: Plugin[] = []) { for (const p of plugins) this.add(p); }
+  constructor(plugins: Plugin[] = []) {
+    // What ships with OAFactory is registered first, under reserved names no other plugin may take.
+    for (const p of BUNDLED) for (const kind of KINDS) for (const name of Object.keys(p[kind] ?? {})) this.shipped.set(`${kind}/${name}`, p);
+    for (const p of plugins) this.add(p);
+  }
+  private shipped = new Map<string, Plugin>();
 
   add(plugin: Plugin): void {
     checkShape(plugin, plugin?.name ?? 'a plugin');
@@ -79,9 +88,12 @@ export class PluginRegistry {
 
   private find<K extends Kind>(kind: K, name: string): NonNullable<Plugin[K]>[string] | undefined {
     const owner = this.owner.get(`${kind}/${name}`);
-    const table = this.plugins.find((p) => p.name === owner)?.[kind] as Record<string, NonNullable<Plugin[K]>[string]> | undefined;
+    const table = (this.shipped.get(`${kind}/${name}`) ?? this.plugins.find((p) => p.name === owner))?.[kind] as Record<string, NonNullable<Plugin[K]>[string]> | undefined;
     return table?.[name];
   }
+  /** Every name that resolves, including what ships with OAFactory. */
+  available(kind: Kind): string[] { return [...new Set([...this.shipped.keys(), ...this.owner.keys()])].filter((k) => k.startsWith(`${kind}/`)).map((k) => k.slice(kind.length + 1)).sort(); }
+  /** Names the loaded plugins add. */
   names(kind: Kind): string[] { return [...this.owner.keys()].filter((k) => k.startsWith(`${kind}/`)).map((k) => k.slice(kind.length + 1)).sort(); }
   ownerOf(kind: Kind, name: string): string | undefined { return this.owner.get(`${kind}/${name}`); }
 
@@ -197,7 +209,7 @@ export function missingFromConfig(config: FactoryConfig, registry: PluginRegistr
   const out: string[] = [];
   const need = (kind: Kind, name: string, where: string) => {
     if (!parts.includes(kind) || RESERVED[kind].includes(name) || registry.ownerOf(kind, name)) return;
-    const known = [...RESERVED[kind], ...registry.names(kind)];
+    const known = [...new Set([...RESERVED[kind], ...registry.names(kind)])];
     out.push(`${where} names the ${LABEL[kind]} "${name}", and nothing provides it. Known: ${known.join(', ') || 'none'}. Load a plugin that does with --plugin <package> or OAFACTORY_PLUGINS.`);
   };
   need('runners', config.roles.runner.use, 'roles.runner.use');

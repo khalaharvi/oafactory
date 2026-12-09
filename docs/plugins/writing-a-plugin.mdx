@@ -39,7 +39,7 @@ export default plugin;
 ## Rules
 
 - **Names** are lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit.
-- **A plugin adds names. It does not replace them.** These are built in and refused: runners `builtin`, `command`, `mini-swe-agent`, `claude-code`, `pi`, `codex`; reviewers `builtin`, `command`; signal kinds `deployment_state`, `http`, `error_rate`.
+- **A plugin adds names. It does not replace them.** These are built in and refused: runners `builtin`, `command`, `mini-swe-agent`, `claude-code`, `pi`, `codex`; reviewers `builtin`, `command`; signal kinds `deployment_state`, `http`, `error_rate`, `npm-install`; the delivery adapter `npm`.
 - **One plugin per name.** If two loaded plugins define the same name, the second is refused.
 - **The contract version must match.** A plugin with another `api` is refused when it loads, so an old plugin fails at once and not halfway through a rollback.
 - **Unknown parts are refused.** A plugin with a field this OAFactory does not know, such as `hooks`, does not load. That keeps a plugin written for a later version from half-working.
