@@ -32,14 +32,18 @@ roles:
 
 ## What the command is given
 
-The command runs in the [Sandbox](/concepts/how-it-works), exactly as `use: command` does. See [Running agents](/guides/running-agents) for the full list of environment variables. The ones most commands need:
+The command runs in the [Sandbox](/concepts/how-it-works), exactly as `use: command` does, with these environment variables:
 
-| Variable | Holds |
-|---|---|
-| `OAFACTORY_TASK` | The work order's intent |
-| `OAFACTORY_MODEL` | The model alias to ask the Gateway for |
-| `OAFACTORY_GATEWAY_URL`, `OAFACTORY_RUN_KEY` | Where the Gateway is, and this run's budgeted key |
-| `OAFACTORY_DIFF_FILE` | For a reviewer: the file holding the diff |
+| Variable | Given to | Holds |
+|---|---|---|
+| `OAFACTORY_TASK` | Both | The work order's intent. For a runner, also any feedback from an earlier attempt and the background from the knowledge graph |
+| `OAFACTORY_MODEL` | Both | The model alias to ask the Gateway for |
+| `OAFACTORY_GATEWAY_URL`, `OAFACTORY_RUN_KEY` | Both | Where the Gateway is, and this run's key |
+| `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Both | The same Gateway address and run key, under the names most agents already read |
+| `OAFACTORY_API_STYLE` | Runner | `anthropic` or `openai`: which API the model alias speaks |
+| `OAFACTORY_SCOPE` | Runner | The work order's paths, separated by colons |
+| `OAFACTORY_DIFF_FILE` | Reviewer | The file holding the diff |
+| `OAFACTORY_CONTEXT` | Reviewer | Background from the knowledge graph, when there is any |
 
 A reviewer must print `{"verdict": "approve" | "request_changes" | "unknown", "comments": []}` as JSON.
 

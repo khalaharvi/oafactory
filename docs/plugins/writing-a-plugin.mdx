@@ -43,7 +43,7 @@ export default plugin;
 - **One plugin per name.** If two loaded plugins define the same name, the second is refused.
 - **The contract version must match.** A plugin with another `api` is refused when it loads, so an old plugin fails at once and not halfway through a rollback.
 - **Unknown parts are refused.** A plugin with a field this OAFactory does not know, such as `hooks`, does not load. That keeps a plugin written for a later version from half-working.
-- **Credentials come through the context.** A delivery adapter or signal kind is given `ctx.env`, the Watcher's environment. Read your API token from there. Do not read it from the repository.
+- **Credentials come through the context.** A delivery adapter or signal kind is given `ctx.env`, the Watcher's environment with the Harness and Gate credentials removed. Read your API token from there. Do not read it from the repository.
 
 ## What you are told when it goes wrong
 
@@ -58,7 +58,7 @@ plugins "one" and "two" both define the runner "agent". Load only one of them.
 ## Publish it
 
 1. Name the package so people can find it. `oafactory-plugin-<what it adds>` is the convention.
-2. Publish it to npm as an ES module with the plugin as its default export.
+2. Publish it to npm as an ES module with the plugin as its default export. Point `exports` or `main` in `package.json` at a file inside the package; an entry that points outside it is not loaded.
 3. Say in its README which names it adds, which credentials it reads from the environment, and what you ran it against.
 4. Add it to the [plugin list](/plugins/list).
 

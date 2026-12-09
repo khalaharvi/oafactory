@@ -1,6 +1,5 @@
-import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { isAbsolute, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { FactoryConfig } from './config.js';
 import type { Delivery, Deployment, Environment, Health, Signal, SignalReading } from './delivery/index.js';
@@ -124,7 +123,44 @@ export interface LoadOptions {
 export function resolvePlugin(spec: string, cwd: string): string {
   // A path, whether or not it starts with a dot: `plugins/mine.mjs` is a file if one is there.
   if (spec.startsWith('.') || isAbsolute(spec) || (/\.[cm]?js$/.test(spec) && existsSync(resolve(cwd, spec)))) return pathToFileURL(resolve(cwd, spec)).href;
-  try { return pathToFileURL(createRequire(join(cwd, 'noop.js')).resolve(spec)).href; } catch { return spec; }
+  const entry = packageEntry(spec, cwd);
+  return entry ? pathToFileURL(entry).href : spec;
+}
+
+/**
+ * The file a package installed under `cwd` (or a directory above it) is
+ * imported from. Plugins are ES modules, and OAFactory is often installed
+ * somewhere else, so neither `require.resolve` nor a bare `import()` from
+ * here finds them reliably. Returns null when the package is not there or its
+ * entry cannot be worked out; the caller then lets `import()` try.
+ */
+function packageEntry(spec: string, cwd: string): string | null {
+  const parts = spec.split('/');
+  const name = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
+  const sub = spec.slice(name.length);                      // '' or '/sub/path'
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const root = join(dir, 'node_modules', name);
+    if (existsSync(join(root, 'package.json'))) {
+      const inside = (file: string) => (file.startsWith(root + sep) && existsSync(file) ? file : null);
+      if (sub) return inside(join(root, sub));
+      let pkg: { exports?: unknown; main?: unknown };
+      try { pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')); } catch { return null; }
+      const target = entryOf(pkg.exports) ?? (typeof pkg.main === 'string' ? pkg.main : 'index.js');
+      // Stay inside the package: an entry that points out of it, even into a neighbour, is not followed.
+      return inside(join(root, target));
+    }
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+/** The ES module entry named by a package's `exports`: a string, or the `import` or `default` condition of ".". */
+function entryOf(exports: unknown): string | null {
+  if (typeof exports === 'string') return exports;
+  if (!exports || typeof exports !== 'object' || Array.isArray(exports)) return null;
+  const e = exports as Record<string, unknown>;
+  if ('.' in e) return entryOf(e['.']);
+  for (const condition of ['import', 'node', 'default']) { const hit = entryOf(e[condition]); if (hit) return hit; }
+  return null;
 }
 
 /**

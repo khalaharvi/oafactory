@@ -1,8 +1,9 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { watcherPluginEnv } from '../src/cli.js';
 import { parseFactoryConfig } from '../src/config.js';
 import { FakeDelivery } from '../src/delivery/fake.js';
 import { gate } from '../src/gate.js';
@@ -209,5 +210,69 @@ describe('plugin paths', () => {
   it('loads a file named without a leading dot, as a shell would complete it', async () => {
     const r = await loadPlugins(['fixtures/example-plugin.mjs'], { cwd: here });
     expect(r.plugins.map((p) => p.name)).toEqual(['oafactory-plugin-example']);
+  });
+});
+
+describe('plugins installed as packages', () => {
+  const install = (root: string, name: string, pkg: Record<string, unknown>, files: Record<string, string>) => {
+    const dir = join(root, 'node_modules', name);
+    for (const [f, text] of Object.entries({ 'package.json': JSON.stringify({ name, type: 'module', ...pkg }), ...files })) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true });
+      writeFileSync(join(dir, f), text);
+    }
+  };
+  const body = (name: string) => `export default { name: ${JSON.stringify(name)}, api: 1, runners: { ['r-' + ${JSON.stringify(name.replace(/[^a-z]/g, ''))}]: 'x' } };\n`;
+
+  it('finds a package installed where the factory runs, whatever shape its entry takes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'oafactory-install-'));
+    install(root, 'plugin-main', { main: 'lib/index.js' }, { 'lib/index.js': body('plugin-main') });
+    install(root, 'plugin-exports', { exports: './entry.mjs' }, { 'entry.mjs': body('plugin-exports') });
+    // An ES-module-only package: `require.resolve` cannot find this one.
+    install(root, 'plugin-import-only', { exports: { '.': { import: './esm.js' } } }, { 'esm.js': body('plugin-import-only') });
+    install(root, '@acme/plugin-scoped', {}, { 'index.js': body('@acme/plugin-scoped') });
+    // Run from a directory below the install, as a command in a subfolder would be.
+    const cwd = join(root, 'services', 'api');
+    mkdirSync(cwd, { recursive: true });
+    const r = await loadPlugins(['plugin-main', 'plugin-exports', 'plugin-import-only', '@acme/plugin-scoped'], { cwd });
+    expect(r.plugins.map((p) => p.name)).toEqual(['plugin-main', 'plugin-exports', 'plugin-import-only', '@acme/plugin-scoped']);
+  });
+
+  it('does not follow a package entry that points outside the package', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'oafactory-install-'));
+    writeFileSync(join(root, 'outside.js'), body('outside'));
+    install(root, 'plugin-escapes', { main: '../../outside.js' }, {});
+    await expect(loadPlugins(['plugin-escapes'], { cwd: root })).rejects.toThrow(/could not load the plugin "plugin-escapes"/);
+    // Nor one that points into a neighbouring package whose name starts the same way.
+    install(root, 'plugin', { main: '../plugin-evil/index.js' }, {});
+    install(root, 'plugin-evil', {}, { 'index.js': body('evil') });
+    await expect(loadPlugins(['plugin'], { cwd: root })).rejects.toThrow(/could not load the plugin "plugin"/);
+  });
+});
+
+describe('what a plugin is given', () => {
+  it('gives a delivery adapter the Watcher credential and never the Harness or Gate ones', () => {
+    const all = { OAFACTORY_HARNESS_TOKEN: 'h', OAFACTORY_GATE_TOKEN: 'g', OAFACTORY_WATCHER_TOKEN: 'w', MY_PLATFORM_TOKEN: 'p' };
+    const env = watcherPluginEnv(all);
+    expect(env).toMatchObject({ GH_TOKEN: 'w', GITLAB_TOKEN: 'w', MY_PLATFORM_TOKEN: 'p' });
+    expect(Object.values(env)).not.toContain('h');
+    expect(Object.values(env)).not.toContain('g');
+    // With no Watcher token set, the other two are still withheld.
+    expect(Object.values(watcherPluginEnv({ OAFACTORY_HARNESS_TOKEN: 'h', OAFACTORY_GATE_TOKEN: 'g' }))).toEqual([]);
+  });
+
+  it('treats a signal source that never answers as no data, and moves on', async () => {
+    const cfg = few(CONFIG) + 'delivery:\n  environments:\n    - id: site\n      kind: service\n      observe: { use: fake }\n      signals:\n        - { id: errors, use: error_rate, max: 0.01, window_minutes: 30 }\n';
+    const r = rig({ config: cfg });
+    const d = new FakeDelivery(() => r.host.now());
+    d.deploy('site', r.host.head('main'));
+    d.readSignal = () => new Promise(() => {}); // never settles
+    const p = propose(r, { 'docs/x.md': 'x\n' });
+    await gate(r.deps, p.change.number);
+    d.deploy('site', r.host.humanMerge(p.change.number));
+    r.host.advance(WEEK);
+    await watch({ host: r.host, ledger: r.ledger, store: r.store, now: () => r.host.now(), delivery: d, signalTimeoutMs: 20 });
+    const o = r.ledger.outcome(p.run.id)!.record;
+    expect(o.result).not.toBe('held');
+    expect(o.environments![0]!.signals[0]).toMatchObject({ value: null, health: 'unhealthy', source: 'could not be read: no answer within 0s' });
   });
 });

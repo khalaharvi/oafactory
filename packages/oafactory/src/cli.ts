@@ -135,6 +135,19 @@ function plugins(flags: Flags): Promise<PluginRegistry> {
   return loadPlugins(pluginSpecs(flags.plugin, process.env));
 }
 
+/**
+ * The environment a delivery adapter or signal kind is given. It is the
+ * Watcher's: the Harness and Gate credentials are never in it, whether or not
+ * a Watcher token is set.
+ */
+export function watcherPluginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env };
+  const token = env.OAFACTORY_WATCHER_TOKEN;
+  if (token) Object.assign(out, { GH_TOKEN: token, GITHUB_TOKEN: token, GITLAB_TOKEN: token });
+  for (const r of ['HARNESS', 'GATE', 'WATCHER']) delete out[`OAFACTORY_${r}_TOKEN`];
+  return out;
+}
+
 function stores(flags: Flags) {
   const db = openDb((flags.ledger as string | undefined) ?? defaultLedgerPath());
   return { db, ledger: new Ledger(db), store: new Store(db) };
@@ -351,7 +364,7 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
       // The config is read again each pass, as the Watcher itself does, so a changed config is never judged with stale adapters.
       const text = await host.readFile(CONFIG_PATH, await host.defaultBranch());
       const config = text === null ? null : parseFactoryConfig(text);
-      const delivery = config?.delivery ? deliveryFromPlugins(config, registry, { env: roleEnv('WATCHER') ?? process.env }) : undefined;
+      const delivery = config?.delivery ? deliveryFromPlugins(config, registry, { env: watcherPluginEnv() }) : undefined;
       const signals = Object.fromEntries(registry.names('signals').map((n) => [n, registry.signal(n)!]));
       const events = await watch({ host, ledger, store, gate: gateDeps, delivery, signals });
       if (flags.json) out(JSON.stringify(events));

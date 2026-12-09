@@ -21,11 +21,11 @@ npm install oafactory-plugin-example
 oafactory watch --plugin oafactory-plugin-example
 
 # or, for every command
-export OAFACTORY_PLUGINS=oafactory-plugin-example,./plugins/ours.mjs
+export OAFACTORY_PLUGINS=oafactory-plugin-example,/opt/factory/plugins/ours.mjs
 oafactory plugins
 ```
 
-A name is a package, or a path to a file. `oafactory plugins` lists what is loaded and what each plugin adds:
+A name is a package installed in the directory OAFactory runs in or one above it, or a path to a file. `oafactory plugins` lists what is loaded and what each plugin adds:
 
 ```text
 oafactory-plugin-example  (plugin API 1)
@@ -57,6 +57,8 @@ The person who runs the factory. The repository's config names an adapter, such 
 
 This matters because a delivery adapter runs with the Watcher's credentials. If the config could name a package to load, one merged change to the config could run new code with those credentials. As it is, a change to a repository cannot make the factory load anything.
 
+Keep it that way when you load a plugin from a path: point at a file outside the repository the factory works on. A plugin file inside that repository can be changed by a merged change, which is the thing this rule exists to prevent.
+
 If a config names something no loaded plugin provides, `oafactory run` and `oafactory watch` stop before doing any work and say which name is missing.
 
 <Warning>
@@ -74,7 +76,7 @@ A delivery adapter or signal kind is code you give a production credential to. R
 ## What is not here yet
 
 - No delivery adapter ships with OAFactory. The `npm` adapter the version 0.2 proposal names is not written.
-- No plugin has been published to npm, so the path from `npm install` to a loaded plugin has been run only with a local file.
+- No plugin has been published to npm. Loading has been run with a local file and with packages laid out as npm installs them, not with a package fetched from the registry.
 - Nothing checks a plugin's version or contents against a pinned hash. Your package manager's lockfile is the only pin.
 
 See [Status](/reference/status) for what has and has not been tried.

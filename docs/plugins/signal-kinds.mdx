@@ -52,7 +52,7 @@ signals:
 Unknown is never healthy. A signal is unknown when:
 
 - `read` returns `value: null` or `NaN`;
-- `read` throws;
+- `read` throws, or does not answer within a minute;
 - `judge` throws, or returns anything other than `healthy` or `unhealthy`;
 - the config names a kind that no loaded plugin provides.
 

@@ -66,6 +66,8 @@ export default {
 - **`replaced` decides blame.** The Watcher counts the commits between `replaced` and `commit`. One commit means the change is `rolled_back` and standing is removed. Several, or unknown, means each is `suspect`. If you leave `replaced` as `null`, the Watcher uses the next older deployment in your list.
 - **Report a rollback.** After `requestRollback`, the rolled-back deployment's `state` must read `rolled_back`, or the Watcher will ask again for every other change in it.
 - **No data is `null`.** Never return a healthy-looking default. No data is unknown, and unknown is never healthy.
+- **Answer within a minute.** A signal read that takes longer is dropped and counts as no data. The other three verbs have no time limit, and an error from `listDeployments` stops the whole watch pass, so set your own timeouts on them.
+- **You are given the Watcher's environment.** `ctx.env` never holds the Harness or Gate credential. It does hold everything else in the environment OAFactory was started with, so start the Watcher with only what it needs.
 
 ## Test it
 
