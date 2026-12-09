@@ -111,6 +111,8 @@ export const factorySchema = z.object({
     promote: z.object({ '0': promote.default(DEFAULT_PROMOTE['0']), '1': promote.default(DEFAULT_PROMOTE['1']) })
       .strict().default(DEFAULT_PROMOTE),
     audit_rate: z.number().min(0).max(1).default(0.1),
+    /** Spec v0.2 section 3: "When true the factory raises no work and merges nothing." */
+    pause: z.boolean().default(false),
     /**
      * Extension: ceilings on all self-raised work together. The v0.2 proposal
      * asks for "a repository-wide ceiling" and for a weekly limit on proposals

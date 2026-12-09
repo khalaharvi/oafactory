@@ -30,6 +30,9 @@ import type { ChangedFile, Tier, WorkOrder } from './types.js';
 import { watch } from './watcher.js';
 import { RESERVED, deliveryFromPlugins, loadPlugins, missingFromConfig, pluginSpecs, type PluginRegistry } from './plugins.js';
 import { newWorkOrder, saveWorkOrder, workOrderDir, workOrderNotes } from './workorders.js';
+import { pause, pauseState, resume } from './pause.js';
+import { drillStatus, runDrill } from './drill.js';
+import { changeControlReport, renderReport, reportCsv } from './report.js';
 import { authorizeSource, originate, protectedInScope, revokeSource, sourceStatus } from './originate.js';
 import { GitTransport } from './workspace.js';
 
@@ -66,10 +69,18 @@ Operate the factory
   sources                      Show each source, whether it is authorized, and its limits
   sources authorize <id> --confirm <name>
   sources revoke <id> --confirm <name>
+  pause --confirm <name> [--reason <why>]
+                               Stop the factory raising work and merging; the Watcher keeps running
+  resume --confirm <name>      Lift a pause. Only a person can
+  drill                        When a rollback last worked in each delivery environment
+  drill <environment> --confirm <name>
+                               Roll an environment back on purpose, and record whether it worked
   plugins [--plugin <a,b>]     List the plugins loaded and what each adds (also OAFACTORY_PLUGINS)
 
 Inspect
   scoreboard [--json]          Accept rate, cost, escalations, agreement and reverts
+  report [--from <date>] [--to <date>] [--json | --csv]
+                               The change-control report: every change in a period with its control record
   dashboard [--port <n>] [--evals <dir>]
                                A read-only dashboard of the Ledger and eval results on localhost (port 4170)
   graph [--json]               The knowledge graph: rules, history, and where work went wrong
@@ -167,6 +178,13 @@ export function watcherPluginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.P
   if (token) Object.assign(out, { GH_TOKEN: token, GITHUB_TOKEN: token, GITLAB_TOKEN: token });
   for (const r of ROLES) delete out[`OAFACTORY_${r}_TOKEN`];
   return out;
+}
+
+/** The factory config as the default branch has it. */
+async function baseConfig(host: Host) {
+  const text = await host.readFile(CONFIG_PATH, await host.defaultBranch());
+  if (text === null) throw new Error(`${CONFIG_PATH} does not exist on the default branch`);
+  return parseFactoryConfig(text);
 }
 
 function stores(flags: Flags) {
@@ -446,6 +464,63 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     return 0;
   },
 
+  async pause(_a, flags) {
+    const host = await hostFor(flags, 'GATE');
+    const { ledger } = stores(flags);
+    if (typeof flags.confirm !== 'string') throw new Error('say who is pausing the factory: pass --confirm <your name>');
+    const id = pause(ledger, host.repo, flags.confirm, typeof flags.reason === 'string' ? flags.reason : '', new Date());
+    out(id ? `Paused by ${flags.confirm}. The factory raises no work and merges nothing; the Watcher keeps watching and may still roll back.\nResume: oafactory resume --confirm <your name>` : 'The factory is already paused.');
+    return 0;
+  },
+
+  async resume(_a, flags) {
+    const host = await hostFor(flags, 'GATE');
+    const { ledger } = stores(flags);
+    if (typeof flags.confirm !== 'string') throw new Error('a person must resume the factory: pass --confirm <your name>');
+    const config = await baseConfig(host);
+    const id = resume(ledger, config, host.repo, flags.confirm, typeof flags.reason === 'string' ? flags.reason : '', new Date());
+    out(id ? `Resumed by ${flags.confirm}.` : 'The factory was not paused.');
+    return 0;
+  },
+
+  async drill(args, flags) {
+    const host = await hostFor(flags, 'WATCHER');
+    const { ledger } = stores(flags);
+    const config = await baseConfig(host);
+    const [environment] = args;
+    if (!environment) {
+      const status = drillStatus(ledger, config, host.repo, new Date());
+      if (flags.json) { out(JSON.stringify(status, null, 2)); return 0; }
+      if (!status.length) out(`No delivery environments in ${CONFIG_PATH}.`);
+      for (const s of status) out(`${s.environment}  ${s.current ? col(32, 'current') : col(33, s.last ? 'out of date' : 'never exercised')}${s.last ? `   last rollback that worked: ${s.last.slice(0, 10)} (${s.how})` : ''}   needed every ${s.drill_days} days`);
+      return 0;
+    }
+    if (typeof flags.confirm !== 'string') throw new Error(`a drill really rolls ${environment} back to its previous deployment. To run it: oafactory drill ${environment} --confirm <your name>`);
+    const registry = await plugins(flags);
+    const delivery = deliveryFromPlugins(config, registry, { env: watcherPluginEnv() });
+    const r = await runDrill({ delivery, ledger }, config, host.repo, environment, flags.confirm);
+    out(`${r.ok ? col(32, 'worked') : col(31, 'FAILED')}  ${r.environment}: ${r.detail}`);
+    if (r.ok) out('The environment is now on the earlier deployment. Deploy the current one again through your pipeline.');
+    return r.ok ? 0 : 1;
+  },
+
+  async report(_a, flags) {
+    const host = await hostFor(flags, 'GATE');
+    const { ledger } = stores(flags);
+    const day = (v: unknown, name: string, fallback: Date) => {
+      if (v === undefined) return fallback;
+      const d = new Date(`${String(v)}${/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? 'T00:00:00Z' : ''}`);
+      if (Number.isNaN(d.getTime())) throw new Error(`--${name} must be a date such as 2026-01-31`);
+      return d;
+    };
+    const to = day(flags.to, 'to', new Date());
+    const from = day(flags.from, 'from', new Date(to.getTime() - 90 * 86_400_000));
+    if (from >= to) throw new Error('--from must be before --to');
+    const r = changeControlReport(ledger, host.repo, { from, to });
+    out(flags.json ? JSON.stringify(r, null, 2) : flags.csv ? reportCsv(r).trimEnd() : renderReport(r));
+    return 0;
+  },
+
   async plugins(_a, flags) {
     const registry = await plugins(flags);
     if (flags.json) { out(JSON.stringify(registry.plugins.map((p) => ({ name: p.name, api: p.api, delivery: Object.keys(p.delivery ?? {}), signals: Object.keys(p.signals ?? {}), runners: Object.keys(p.runners ?? {}), reviewers: Object.keys(p.reviewers ?? {}) })), null, 2)); return 0; }
@@ -479,6 +554,8 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     const status = ([0, 1] as const).map((t) => promotionStatus(ledger, config, host.repo, t));
     if (flags.json) { out(JSON.stringify({ mode: config.autonomy.mode, tiers: status }, null, 2)); return 0; }
     out(`${host.repo}  mode: ${config.autonomy.mode}`);
+    const paused = pauseState(ledger, config, host.repo);
+    if (paused.paused) out(col(33, `PAUSED ${paused.why}. Nothing merges on its own until a person resumes.`));
     for (const s of status) {
       out(`Tier ${s.tier}: ${s.standing ? col(32, 'has standing') : 'no standing'}   ${s.held}/${s.needed} held, ${s.reverts} reverts, agreement ${s.agreement === null ? 'n/a' : s.agreement.toFixed(2)}`);
       if (!s.standing) for (const b of s.blockers) out(`    ${b}`);
@@ -696,11 +773,11 @@ export async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv, allowPositionals: true, strict: false,
     options: {
-      json: { type: 'boolean' }, force: { type: 'boolean' }, live: { type: 'boolean' }, verbose: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
+      json: { type: 'boolean' }, csv: { type: 'boolean' }, force: { type: 'boolean' }, live: { type: 'boolean' }, verbose: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
       'no-comment': { type: 'boolean' }, 'merge-reverts': { type: 'boolean' }, 'no-context': { type: 'boolean' },
       repo: { type: 'string' }, host: { type: 'string' }, ledger: { type: 'string' }, base: { type: 'string' }, scope: { type: 'string' }, wait: { type: 'string' },
       issue: { type: 'string' }, sandbox: { type: 'string' }, image: { type: 'string' }, network: { type: 'string' }, signer: { type: 'string' }, 'signing-key': { type: 'string' },
-      'gateway-config': { type: 'string' }, listen: { type: 'string' }, every: { type: 'string' }, plugin: { type: 'string' }, promote: { type: 'string' }, confirm: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' }, trials: { type: 'string' }, task: { type: 'string' }, baseline: { type: 'string' }, port: { type: 'string' }, evals: { type: 'string' },
+      'gateway-config': { type: 'string' }, listen: { type: 'string' }, every: { type: 'string' }, plugin: { type: 'string' }, promote: { type: 'string' }, confirm: { type: 'string' }, reason: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' }, trials: { type: 'string' }, task: { type: 'string' }, baseline: { type: 'string' }, port: { type: 'string' }, evals: { type: 'string' },
     },
   });
   if (values.version) { out(VERSION); return 0; }

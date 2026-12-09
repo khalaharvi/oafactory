@@ -1,0 +1,87 @@
+---
+title: Pause, drills and the change-control report
+description: Stop the factory merging, prove a rollback still works, and produce the record of every change that an auditor asks for.
+---
+
+When the factory merges changes without a person, three things have to stay possible: stopping it, knowing that undoing a delivery still works, and showing afterwards who asked for each change and what checked it. This page covers the three commands for that.
+
+<Note>
+All three come from the [proposal for version 0.2 of the specification](https://github.com/khalaharvi/oafactory/blob/main/spec/oafactory-spec-v0.2-proposal.md), sections 9 and 11. They have been tested against the in-memory Git host and delivery system only. See [Status](/reference/status).
+</Note>
+
+## Pause
+
+```bash
+oafactory pause --confirm dana --reason "release freeze"
+oafactory resume --confirm dana
+```
+
+While the factory is paused:
+
+- The Gate still judges every change and writes its receipt. A change it would have merged is recorded as `would_merge`, with the pause as the reason, and a person decides.
+- The Originator raises no [work of its own](/concepts/self-raised-work) and opens no proposals.
+- The Watcher keeps watching. It still requests rollbacks, and still reverts a change the factory merged.
+
+A change decided during a pause is not merged when the pause ends. Its receipt is final; a person merges it, or it runs again.
+
+There are two switches, and either one pauses the factory:
+
+| Switch | Set by | Lifted by |
+|---|---|---|
+| A pause record in the Ledger | `oafactory pause`, or the factory itself (below) | `oafactory resume`, which only a person can run |
+| `autonomy.pause: true` in the config | A reviewed change to the config | Another reviewed change to the config. `resume` cannot lift it |
+
+`oafactory standing` shows whether the factory is paused and why.
+
+### Automatic pause
+
+Two demotions within one watch window pause the factory. A demotion is one event that removed standing: a revert that takes standing from two tiers at once counts as one. The pause is recorded as made by `factory`, and a person resumes it. Demotions from before a person's resume do not pause it again.
+
+## Rollback drill
+
+A rollback that has never been tried may not work on the day it is needed. A drill tries it.
+
+```bash
+oafactory drill                              # when a rollback last worked, per environment
+oafactory drill site --confirm krishna       # roll "site" back now
+```
+
+<Warning>
+A drill is a real rollback. It returns the environment to its previous ready deployment and leaves it there. Deploy the current version again through your own pipeline afterwards.
+</Warning>
+
+The drill asks the [delivery adapter](/plugins/delivery-adapters) to roll back, then reads the deployment's state again. It counts as worked only if the deployment now reads `rolled_back`. A refusal, or a request that was accepted and changed nothing, is recorded as a failed drill.
+
+An environment's rollback is current when a drill worked, or the Watcher made a real rollback that the delivery system accepted, within `rollback.drill_days` (default 90). Nothing reads this yet: it is the condition Tier 2 merging will need, which is not built.
+
+## Change-control report
+
+```bash
+oafactory report --from 2026-01-01 --to 2026-04-01
+oafactory report --from 2026-01-01 --to 2026-04-01 --csv > changes.csv
+oafactory report --json
+```
+
+Without dates the period is the last 90 days. `--from` is included and `--to` is not. The report is built from the Ledger alone: it needs no access to the Git host, the config or the run logs.
+
+It lists every receipt in the period, including runs that were abandoned and changes that were escalated, so that a sample can be drawn from the whole population. For each change:
+
+| Question | What the report shows |
+|---|---|
+| Who asked for it, and were they allowed to? | `origin`: the person, or the source and its trigger. For a source, `authorization`: who authorized it, when, and the Ledger record |
+| What was changed? | The change number and the commit |
+| Who or what wrote it? | The Runner and the model it resolved to |
+| Was it tested, and by what? | Each kind of evidence, whether it was met, and where it came from |
+| Who or what approved it? | The tier, the Gate's decision and its reason, the Reviewer's model, and whether an independent review counted |
+| What could not be established? | `unverified` |
+| Was it delivered, and did it work? | The outcome and the environments it was judged on |
+| What happened when it did not? | Rollbacks, refusals and proposals recorded against the change |
+| Did a person look at it? | Whether the decision was left to a person, whether it was picked for audit, and whether the person agreed |
+
+After the changes it lists the other records in the period: promotions and demotions, source authorizations, pauses and resumes, and rollback drills.
+
+### What the report is not
+
+It is a list of records. It does not say that any control is met. The proposal's mapping to SOC 2 and ISO/IEC 42001 was written from memory and has not been checked against either standard or by an auditor. Whether an auditor accepts a fixed procedure as the approver of a change, in place of a second person, is for the auditor to decide.
+
+The names in the report are the ones people typed: `--confirm` records a name and does not check it. Receipts are signed only when a signer is configured, and only before an automatic merge. The other records are not signed. The Ledger is append-only in the sense that OAFactory never updates or removes a row; someone with write access to the database file can.

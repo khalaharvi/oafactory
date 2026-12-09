@@ -3,6 +3,7 @@ import { API_VERSION, CONFIG_PATH, parseFactoryConfig, type FactoryConfig } from
 import type { Host } from './host/types.js';
 import type { AuthorizationRecord, Ledger, OriginationRecord, ReceiptRecord, Stored } from './ledger.js';
 import { matchesPattern } from './paths.js';
+import { pauseState } from './pause.js';
 import type { ReceiptPredicate } from './receipt.js';
 import type { WorkOrder } from './types.js';
 
@@ -218,6 +219,9 @@ export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> 
   const config = parseFactoryConfig(text);
   const events: OriginateEvent[] = [];
   if (!config.sources.length) return events;
+  // "While ... paused ... the Originator raises nothing." Nor does it propose: nothing is lost, the facts are still there when it resumes.
+  const paused = pauseState(ledger, config, host.repo);
+  if (paused.paused) return [{ source: null, trigger: 'pause', action: 'skipped', detail: `the factory is paused (${paused.why}); nothing raised` }];
   const head = (await host.getCommit(await host.defaultBranch())).sha;
 
   // C4.7: "A source MUST stop, and its authorization MUST lapse, when a change it raised is reverted or rolled back."

@@ -42,6 +42,11 @@ oafactory <command> [options]
 | `sources [--json]` | Each source, whether it is authorized, and how much of its limits is used |
 | `sources authorize <id> --confirm <name>` | Authorize a source for the config as it stands |
 | `sources revoke <id> --confirm <name>` | Stop a source |
+| `pause --confirm <name> [--reason <why>]` | [Pause](/guides/change-control) the factory: it raises no work and merges nothing; the Watcher keeps running |
+| `resume --confirm <name>` | Lift a pause. Cannot lift `autonomy.pause` in the config |
+| `drill [--json]` | When a rollback last worked in each delivery environment |
+| `drill <environment> --confirm <name>` | Roll an environment back on purpose and record whether it worked. A real rollback |
+| `report [--from <date>] [--to <date>] [--json \| --csv]` | The change-control report: every change in a period with its control record. Default: the last 90 days |
 | `plugins [--json]` | The [plugins](/plugins/overview) loaded, and what each adds |
 | `gateway init` | Write an example Gateway config |
 | `gateway serve [--listen <host:port>]` | Run the Gateway on its own |
