@@ -37,7 +37,9 @@ function options(environment: Environment): Options {
   if (typeof o.package !== 'string' || !/^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/.test(o.package)) {
     throw new Error(`delivery environment "${environment.id}" uses the npm adapter and needs observe.package, the name of the published package`);
   }
-  const registry = typeof o.registry === 'string' ? o.registry.replace(/\/+$/, '') : 'https://registry.npmjs.org';
+  let registry = typeof o.registry === 'string' ? o.registry : 'https://registry.npmjs.org';
+  // Not a regular expression: /\/+$/ backtracks on a long run of slashes that does not end the string.
+  while (registry.endsWith('/')) registry = registry.slice(0, -1);
   if (!/^https:\/\//.test(registry)) throw new Error(`delivery environment "${environment.id}": observe.registry must be an https URL`);
   return { package: o.package, registry, tag: typeof o.tag === 'string' ? o.tag : 'latest', prereleases: o.prereleases === true };
 }
@@ -60,7 +62,7 @@ export function npmDelivery(environment: Environment, ctx: PluginContext, deps: 
   const exec = deps.exec ?? run;
 
   const list = async (): Promise<Deployment[]> => {
-    const res = await fetcher(`${o.registry}/${o.package.replace('/', '%2f')}`, { signal: AbortSignal.timeout(30_000), headers: { accept: 'application/json' } });
+    const res = await fetcher(`${o.registry}/${o.package.replaceAll('/', '%2f')}`, { signal: AbortSignal.timeout(30_000), headers: { accept: 'application/json' } });
     if (res.status === 404) return [];
     if (res.status !== 200) throw new Error(`the registry answered ${res.status} for ${o.package}`);
     const doc = (await res.json()) as Packument;
