@@ -48,12 +48,15 @@ export interface PromotionStatus {
  * held, allowing `max_reverts`. Agreement is measured over every would-merge
  * decision a person resolved since the window began, including ones they closed.
  */
-export function promotionStatus(ledger: Ledger, config: FactoryConfig, repo: string, tier: 0 | 1): PromotionStatus {
-  const rule = config.autonomy.promote[tier === 0 ? '0' : '1'];
+export function promotionStatus(ledger: Ledger, config: FactoryConfig, repo: string, tier: 0 | 1 | 2): PromotionStatus {
+  const rule = config.autonomy.promote[String(tier) as '0' | '1' | '2'];
+  // Spec v0.2 section 7: "Evidence toward Tier 2 standing counts only from environments with `one_change_per_deployment`."
+  const single = new Set((config.delivery?.environments ?? []).filter((e) => e.one_change_per_deployment).map((e) => e.id));
+  const counts = (r: Resolved) => tier !== 2 || r.outcome.result !== 'held' || (r.outcome.environments ?? []).some((e) => e.result === 'healthy' && single.has(e.id));
   const resolved = resolvedWouldMerge(ledger, repo, tier);
   // Spec v0.2 section 9: "Held means delivered. `not_delivered` and `suspect` do not count."
   // They are left out of the window, so they neither help nor block promotion.
-  const merged = resolved.filter((r) => r.outcome.merged_by !== null && r.outcome.result !== 'not_delivered' && r.outcome.result !== 'suspect');
+  const merged = resolved.filter((r) => r.outcome.merged_by !== null && r.outcome.result !== 'not_delivered' && r.outcome.result !== 'suspect' && counts(r));
   const window = merged.slice(-rule.after_held);
   const firstSeq = window[0]?.receipt.seq ?? Infinity;
   const span = resolved.filter((r) => r.receipt.seq >= firstSeq);
@@ -71,13 +74,20 @@ export function promotionStatus(ledger: Ledger, config: FactoryConfig, repo: str
   if (failed > 0) blockers.push(`${failed} changes in the window failed checks after merge`);
   if (agreement === null || agreement < rule.min_agreement) blockers.push(`agreement ${agreement === null ? 'n/a' : agreement.toFixed(2)} below ${rule.min_agreement}`);
   if (tier === 1 && !hasStanding(ledger, repo, 0)) blockers.push('tier 1 requires standing at tier 0');
+  if (tier === 2) {
+    // "Promotion to Tier 2 requires standing at Tier 1."
+    if (!hasStanding(ledger, repo, 1)) blockers.push('tier 2 requires standing at tier 1');
+    // "a Tier 2 size limit, which a config MUST set before Tier 2 can hold standing"
+    if (!config.tiers.limits['2']) blockers.push('the config sets no Tier 2 size limit (tiers.limits.2)');
+    if (single.size === 0) blockers.push('no delivery environment deploys one change at a time, so no outcome counts toward tier 2');
+  }
 
   const hard = blockers.filter((b) => !b.startsWith('autonomy.mode'));
   return { tier, standing, eligible: hard.length === 0, needed: rule.after_held, watched: window.length, held, reverts, agreement, blockers };
 }
 
 /** A person MUST confirm each promotion. */
-export function promote(ledger: Ledger, config: FactoryConfig, repo: string, tier: 0 | 1, confirmedBy: string, at: Date): PromotionStatus {
+export function promote(ledger: Ledger, config: FactoryConfig, repo: string, tier: 0 | 1 | 2, confirmedBy: string, at: Date): PromotionStatus {
   const status = promotionStatus(ledger, config, repo, tier);
   if (!status.eligible) throw new Error(`tier ${tier} is not eligible for promotion: ${status.blockers.join('; ')}`);
   if (!confirmedBy.trim()) throw new Error('a person must confirm each promotion');
@@ -105,8 +115,8 @@ export function applyOutcome(ledger: Ledger, config: FactoryConfig, outcome: Out
     const what = outcome.result === 'reverted' ? 'reverted' : 'rolled back';
     for (let t = outcome.tier; t <= 3; t++) demote(t as Tier, `demoted: change ${outcome.change} (receipt ${outcome.receipt_id}) was ${what}`);
   }
-  if (outcome.human !== null && (outcome.tier === 0 || outcome.tier === 1) && hasStanding(ledger, outcome.repo, outcome.tier)) {
-    const rule = config.autonomy.promote[outcome.tier === 0 ? '0' : '1'];
+  if (outcome.human !== null && outcome.tier !== 3 && hasStanding(ledger, outcome.repo, outcome.tier)) {
+    const rule = config.autonomy.promote[String(outcome.tier) as '0' | '1' | '2'];
     const audited = resolvedWouldMerge(ledger, outcome.repo, outcome.tier, true).slice(-rule.after_held);
     const rate = agreementRate(audited);
     if (rate !== null && rate < rule.min_agreement) demote(outcome.tier, `demoted: audit agreement ${rate.toFixed(2)} fell below ${rule.min_agreement}`);

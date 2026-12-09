@@ -52,7 +52,7 @@ A drill is a real rollback. It returns the environment to its previous ready dep
 
 The drill asks the [delivery adapter](/plugins/delivery-adapters) to roll back, then reads the deployment's state again. It counts as worked only if the deployment now reads `rolled_back`. A refusal, or a request that was accepted and changed nothing, is recorded as a failed drill.
 
-An environment's rollback is current when a drill worked, or the Watcher made a real rollback that the delivery system accepted, within `rollback.drill_days` (default 90). Nothing reads this yet: it is the condition Tier 2 merging will need, which is not built.
+An environment's rollback is current when a drill worked, or the Watcher made a real rollback that the delivery system accepted, within `rollback.drill_days` (default 90). A Tier 2 change can merge without a person only while every environment's rollback is current. See [Tier 2 without a person](/concepts/standing).
 
 ## Change-control report
 

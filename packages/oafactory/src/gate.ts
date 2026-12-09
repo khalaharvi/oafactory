@@ -7,6 +7,7 @@ import { minutesBetween, type Ledger, type RunRow, type Store } from './ledger.j
 import { buildStatement, renderReceiptComment, type ReceiptPredicate, type SignedReceipt, type Signer, type Statement } from './receipt.js';
 import { receiptOrigin } from './originate.js';
 import { pauseState } from './pause.js';
+import { tier2Blockers, tier2Configured } from './tier2.js';
 import { hasStanding } from './standing.js';
 import type { DecisionValue, Evidence, EvidenceKind, RunState, Tier } from './types.js';
 
@@ -51,6 +52,12 @@ export interface DecisionInput {
   canSign: boolean;
   /** Why the factory is paused, when it is (spec v0.2 section 9). */
   paused?: string;
+  /**
+   * For a Tier 2 change in a config that sets a Tier 2 size limit: what stands in
+   * the way of the conditions of spec v0.2 section 8. Absent means Tier 2 always
+   * goes to a person, as in v0.1.
+   */
+  tier2?: { blockers: string[] };
 }
 
 export interface Decision { value: DecisionValue; reason: string; audit: boolean }
@@ -63,9 +70,14 @@ export function decide(i: DecisionInput): Decision {
   if (i.outOfScope.length > 0) return esc(`Change touches paths outside the work order's scope: ${i.outOfScope.slice(0, 5).join(', ')}.`);
   const met = new Set(i.evidence.filter((e) => e.met).map((e) => e.kind));
   const missing = i.required.filter((k) => !met.has(k));
-  if (i.tier >= 2) {
+  // Spec v0.2 section 8: "if the tier is 3, or the tier is 2 and the conditions above do not hold, `escalate`."
+  // "Tier 3 is unchanged. It always goes to a person." Nothing below this line is reached at Tier 3.
+  if (i.tier >= 3 || (i.tier === 2 && !i.tier2)) {
     const why = i.because?.[0] ? ` (${i.because[0]})` : '';
     return esc(`Tier ${i.tier} always goes to a person${why}. ${missing.length ? `Missing evidence: ${missing.join(', ')}.` : `Evidence bar met: ${i.required.join(', ')}.`}`);
+  }
+  if (i.tier === 2 && missing.length === 0 && i.tier2!.blockers.length > 0) {
+    return esc(`Tier 2 bar met, but a Tier 2 change cannot be accepted without a person here: ${i.tier2!.blockers.join('; ')}.`);
   }
   if (missing.length > 0) return esc(`Tier ${i.tier} bar not met; missing evidence: ${missing.join(', ')}.`);
   if (i.mode === 'shadow') return { value: 'would_merge', reason: `Tier ${i.tier} bar met; shadow mode, so a person decides.`, audit: false };
@@ -168,7 +180,10 @@ async function evaluate(deps: GateDeps, number: number, opts: GateOptions): Prom
   const decision = decide({
     configError, mode: config?.autonomy.mode ?? 'shadow', tier: cls.tier, because: cls.because, outOfScope: cls.outOfScope, hasWorkOrder: !!run,
     required, evidence, standing: !!config && hasStanding(ledger, host.repo, tierForStanding),
-    auditRate: config?.autonomy.audit_rate ?? 1, draw: deps.random ?? defaultRandom, canSign: !!deps.signer,
+    // "The audit draw uses the higher of `audit_rate` and the tier's entry in `audit_rate_by_tier`."
+    auditRate: config ? Math.max(config.autonomy.audit_rate, config.autonomy.audit_rate_by_tier[String(cls.tier) as '0' | '1' | '2'] ?? 0) : 1,
+    draw: deps.random ?? defaultRandom, canSign: !!deps.signer,
+    tier2: config && cls.tier === 2 && tier2Configured(config) ? { blockers: tier2Blockers(config, ledger, host.repo, cls, evidence, now) } : undefined,
     paused: config ? pauseState(ledger, config, host.repo).why : undefined,
   });
 
