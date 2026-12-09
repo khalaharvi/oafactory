@@ -58,13 +58,14 @@ watch: { window_hours: 168 }
 | `roles.runner.by_tier` | no | A Gateway alias per tier, such as `{ "0": oafactory/small }`, so low-risk work can use a cheaper model. The tier is predicted before the run from the work order's scope: the highest tier a new file anywhere in the scope would get, or the default tier for the whole repository. Tiers without an entry use `model`. The Gate still classifies the real change. An addition to the spec |
 | `tiers.default` | yes | Tier for files no rule matches |
 | `tiers.rules` | no | `paths` and the `tier` they receive. The highest matching tier wins |
-| `tiers.limits` | no | `max_lines` and `max_files` for Tiers 0 and 1 |
+| `tiers.limits` | no | `max_lines` and `max_files` for Tiers 0 and 1. A change over its tier's limit is raised one tier. An entry for `2` enables [Tier 2 merging](/concepts/standing): a Tier 2 change over it goes to a person |
 | `autonomy.mode` | yes | `shadow` or `earned` |
-| `autonomy.promote` | no | Thresholds per tier. Defaults as shown; provisional |
+| `autonomy.promote` | no | Thresholds per tier. Defaults as shown; provisional. `2` defaults to 100 held, agreement 0.97, no reverts, and has no effect without `tiers.limits.2` |
 | `autonomy.audit_rate` | no | Share of would-merge changes sent to a person anyway. Default 0.10; provisional |
 | `watch.window_hours` | no | Watch period after merge. Default 168; provisional |
 | `delivery.environments` | no | Places a change is delivered to. From the v0.2 proposal. See below |
 | `sources` | no | Origins of self-raised work orders. From the v0.2 proposal. See below |
+| `autonomy.audit_rate_by_tier` | no | An audit rate for tier `0`, `1` or `2`. The Gate uses the higher of it and `audit_rate` |
 | `autonomy.pause` | no | When true the factory raises no work and merges nothing. Default false. See [Pause](/guides/change-control) |
 | `autonomy.self_raised` | no | `per_day`: work orders all sources together may raise in a day, default 5. `protected_proposals_per_week`: default 1 |
 
@@ -91,12 +92,12 @@ delivery:
 | `id` | A name for the environment. Unique |
 | `kind` | `service` or `package` |
 | `observe.use` | The Delivery adapter that reads this environment. Other keys under `observe` are passed to it |
-| `one_change_per_deployment` | The pipeline deploys each merge on its own. Default false. Recorded; nothing reads it until Tier 2 is built |
+| `one_change_per_deployment` | The pipeline deploys each merge on its own. Default false. Tier 2 merging and Tier 2 promotion need it |
 | `signals[].use` | `deployment_state`, `http`, `error_rate`, or a signal kind a plugin provides. Options for a plugin's kind go under `with` |
 | `signals` | What healthy means. `deployment_state` is healthy when the deployment is ready. `http` needs `url` and compares the status with `expect_status` (default 200). `error_rate` needs `max`. A signal with no data is unknown, and unknown is never healthy |
 | `signals[].window_minutes` | How long a signal may stay without data before that counts as unhealthy. Defaults to the watch window |
 | `rollback.automatic` | The Watcher may request a rollback of a change the factory merged. Default false: it opens an urgent issue instead |
-| `rollback.drill_days` | Default 90. How long a [rollback drill](/guides/change-control) stays current. `oafactory drill` reports it; no decision reads it until Tier 2 is built |
+| `rollback.drill_days` | Default 90. How long a [rollback drill](/guides/change-control) stays current. `oafactory drill` reports it, and Tier 2 merging needs it to be current |
 
 ### Sources
 

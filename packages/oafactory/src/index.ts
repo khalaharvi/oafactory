@@ -32,3 +32,4 @@ export * from './originate.js';
 export * from './pause.js';
 export * from './drill.js';
 export * from './report.js';
+export * from './tier2.js';

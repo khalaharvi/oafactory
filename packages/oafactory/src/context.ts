@@ -46,7 +46,7 @@ export function mayOverlap(a: string, b: string): boolean {
 
 function bar(g: Graph, tier: Tier): string {
   const needs = g.out(nodeId.tier(tier), 'requires').map((e) => e.label);
-  return `Tier ${tier} needs this evidence: ${needs.join(', ')}.${tier >= 2 ? ' It always goes to a person.' : ''}`;
+  return `Tier ${tier} needs this evidence: ${needs.join(', ')}.${tier === 3 ? ' It always goes to a person.' : tier === 2 ? ' It goes to a person unless the repository has earned standing at Tier 2.' : ''}`;
 }
 
 function went(h: History): string[] {

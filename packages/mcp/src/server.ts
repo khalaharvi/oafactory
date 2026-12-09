@@ -109,7 +109,7 @@ export function createServer(opts: ServerOptions): McpServer {
         'Risk levels, by the files a change touches',
         `  Low risk (tier 0): ${paths(0)}`,
         `  Moderate risk (tier 1): ${paths(1)}`,
-        `  Higher risk (tier 2): anything larger, or anything not named above. Always goes to a person.`,
+        `  Higher risk (tier 2): anything larger, or anything not named above. ${cfg.tiers.limits['2'] ? 'Goes to a person unless the project has earned trust at this level.' : 'Always goes to a person.'}`,
         `  Sensitive (tier 3): ${cfg.protected.join(', ')}, and any existing file under ${cfg.append_only.join(', ') || '(no append-only paths)'}. Always goes to a person.`,
         '',
         `New tests go under: ${cfg.append_only.join(', ') || '(not configured)'}. A code change must add one to be accepted without a person.`,

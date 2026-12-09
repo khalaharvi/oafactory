@@ -36,9 +36,9 @@ For each change, in order:
 2. Classify the change.
 3. Collect evidence for the current head commit.
 4. Bar not met: escalate, naming what is missing.
-5. Tier 2 or 3: escalate with the evidence summary.
+5. Tier 3: escalate with the evidence summary. Tier 2 as well, unless the config sets `tiers.limits.2` and [every Tier 2 condition](/concepts/standing) holds.
 6. Shadow mode, or no standing at this tier: record `would_merge` and escalate.
-7. With probability `audit_rate`: record `would_merge`, mark the run as an audit, and escalate.
+7. With probability `audit_rate`, or the tier's entry in `audit_rate_by_tier` when that is higher: record `would_merge`, mark the run as an audit, and escalate.
 8. Otherwise sign and store the receipt, then merge, pinned to the commit that was evaluated.
 
 ## Run the Watcher
