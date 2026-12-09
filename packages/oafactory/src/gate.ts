@@ -6,6 +6,7 @@ import type { Change, Host } from './host/types.js';
 import { minutesBetween, type Ledger, type RunRow, type Store } from './ledger.js';
 import { buildStatement, renderReceiptComment, type ReceiptPredicate, type SignedReceipt, type Signer, type Statement } from './receipt.js';
 import { receiptOrigin } from './originate.js';
+import { pauseState } from './pause.js';
 import { hasStanding } from './standing.js';
 import type { DecisionValue, Evidence, EvidenceKind, RunState, Tier } from './types.js';
 
@@ -48,6 +49,8 @@ export interface DecisionInput {
   /** Called at most once, and only when the change would otherwise merge. */
   draw: () => number;
   canSign: boolean;
+  /** Why the factory is paused, when it is (spec v0.2 section 9). */
+  paused?: string;
 }
 
 export interface Decision { value: DecisionValue; reason: string; audit: boolean }
@@ -67,6 +70,8 @@ export function decide(i: DecisionInput): Decision {
   if (missing.length > 0) return esc(`Tier ${i.tier} bar not met; missing evidence: ${missing.join(', ')}.`);
   if (i.mode === 'shadow') return { value: 'would_merge', reason: `Tier ${i.tier} bar met; shadow mode, so a person decides.`, audit: false };
   if (!i.standing) return { value: 'would_merge', reason: `Tier ${i.tier} bar met; the repository has not earned standing at this tier.`, audit: false };
+  // "While `autonomy.pause` is true, or a pause record is the latest of its kind in the Ledger ... the Gate records `would_merge` in place of `merge`."
+  if (i.paused) return { value: 'would_merge', reason: `Tier ${i.tier} bar met and standing held, but the factory is paused (${i.paused}), so a person decides.`, audit: false };
   if (i.draw() < i.auditRate) return { value: 'would_merge', reason: `Tier ${i.tier} bar met; selected for audit, so a person decides.`, audit: true };
   if (!i.canSign) return { value: 'would_merge', reason: `Tier ${i.tier} bar met and standing held, but no receipt signer is configured, so the Gate will not merge.`, audit: false };
   return { value: 'merge', reason: `Tier ${i.tier} bar met; standing held.`, audit: false };
@@ -164,6 +169,7 @@ async function evaluate(deps: GateDeps, number: number, opts: GateOptions): Prom
     configError, mode: config?.autonomy.mode ?? 'shadow', tier: cls.tier, because: cls.because, outOfScope: cls.outOfScope, hasWorkOrder: !!run,
     required, evidence, standing: !!config && hasStanding(ledger, host.repo, tierForStanding),
     auditRate: config?.autonomy.audit_rate ?? 1, draw: deps.random ?? defaultRandom, canSign: !!deps.signer,
+    paused: config ? pauseState(ledger, config, host.repo).why : undefined,
   });
 
   // 8. The head must still be the commit that was evaluated.
