@@ -61,6 +61,32 @@ Where the config has `delivery` (a proposed addition, see [Delivery](/concepts/d
 | `suspect` | A deployment containing this change and others was rolled back | None. It is left out of the promotion window |
 | `not_delivered` | No environment received it within the watch window | None. It is left out of the promotion window |
 
+## Tier 2 without a person
+
+In version 0.1 a Tier 2 change always goes to a person. The [proposal for version 0.2](https://github.com/khalaharvi/oafactory/blob/main/spec/oafactory-spec-v0.2-proposal.md) lets the factory accept one on its own, and only when every one of these holds:
+
+- the config sets a Tier 2 size limit, `tiers.limits.2`, and the change is within it. Without the limit, Tier 2 behaves exactly as in version 0.1
+- the Tier 2 evidence bar is met, including `behavior`
+- at least one holdout check is configured, and it passed
+- the config has at least one [delivery environment](/concepts/delivery), and every environment allows an automatic rollback, deploys one change at a time, and has had a rollback that worked within `rollback.drill_days`. See [rollback drills](/guides/change-control)
+- the repository has standing at Tier 2, and the factory is not paused
+
+When the evidence bar is met and one of the other conditions is not, the receipt lists every condition that is missing. A person decides, as before.
+
+Promotion to Tier 2 needs standing at Tier 1, the thresholds in `autonomy.promote.2` (100 changes held, agreement of 0.97, no reverts by default), and a person:
+
+```bash
+oafactory standing --promote 2 --confirm "Your Name"
+```
+
+Only changes delivered to an environment that deploys one change at a time count toward it. `autonomy.audit_rate_by_tier` can send a larger share of a tier's would-merge changes to a person; it can raise the audit rate for a tier and never lower it.
+
+Tier 3 does not change. No setting, standing record or origin lets the factory merge a Tier 3 change.
+
+<Warning>
+Tier 2 merging has been tested against the in-memory Git host and delivery system only. No repository has earned Tier 2 standing with it. The proposal's own build order says it should come last, after pause and the change-control report have produced history on a real repository. See [Status](/reference/status).
+</Warning>
+
 ## Pause
 
 Two demotions within one watch window pause the factory: it merges nothing and raises no work until a person resumes it. A person can pause it at any time as well. See [Pause, drills and the change-control report](/guides/change-control).

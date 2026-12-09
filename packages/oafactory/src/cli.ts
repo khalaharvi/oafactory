@@ -31,6 +31,7 @@ import { watch } from './watcher.js';
 import { RESERVED, deliveryFromPlugins, loadPlugins, missingFromConfig, pluginSpecs, type PluginRegistry } from './plugins.js';
 import { newWorkOrder, saveWorkOrder, workOrderDir, workOrderNotes } from './workorders.js';
 import { pause, pauseState, resume } from './pause.js';
+import { tier2Configured } from './tier2.js';
 import { drillStatus, runDrill } from './drill.js';
 import { changeControlReport, renderReport, reportCsv } from './report.js';
 import { authorizeSource, originate, protectedInScope, revokeSource, sourceStatus } from './originate.js';
@@ -545,13 +546,14 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     const config = parseFactoryConfig(text);
     if (flags.promote !== undefined) {
       const tier = Number(flags.promote);
-      if (tier !== 0 && tier !== 1) throw new Error('only tiers 0 and 1 can hold standing');
+      if (tier !== 0 && tier !== 1 && tier !== 2) throw new Error('only tiers 0, 1 and 2 can hold standing; tier 3 always goes to a person');
+      if (tier === 2 && !tier2Configured(config)) throw new Error(`tier 2 cannot hold standing until ${CONFIG_PATH} sets a Tier 2 size limit (tiers.limits.2)`);
       if (typeof flags.confirm !== 'string') throw new Error('a person must confirm each promotion: pass --confirm <your name>');
       promote(ledger, config, host.repo, tier, flags.confirm, new Date());
       out(`Tier ${tier} promoted, confirmed by ${flags.confirm}.`);
       return 0;
     }
-    const status = ([0, 1] as const).map((t) => promotionStatus(ledger, config, host.repo, t));
+    const status = (tier2Configured(config) ? [0, 1, 2] as const : [0, 1] as const).map((t) => promotionStatus(ledger, config, host.repo, t));
     if (flags.json) { out(JSON.stringify({ mode: config.autonomy.mode, tiers: status }, null, 2)); return 0; }
     out(`${host.repo}  mode: ${config.autonomy.mode}`);
     const paused = pauseState(ledger, config, host.repo);
@@ -561,7 +563,7 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
       if (!s.standing) for (const b of s.blockers) out(`    ${b}`);
       if (s.eligible) out(`    eligible: oafactory standing --promote ${s.tier} --confirm <your name>`);
     }
-    for (const t of [2, 3] as Tier[]) out(`Tier ${t}: always goes to a person${hasStanding(ledger, host.repo, t) ? ' (unexpected standing record)' : ''}`);
+    for (const t of (tier2Configured(config) ? [3] : [2, 3]) as Tier[]) out(`Tier ${t}: always goes to a person${hasStanding(ledger, host.repo, t) ? ' (unexpected standing record)' : ''}`);
     return 0;
   },
 
