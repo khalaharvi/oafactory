@@ -28,6 +28,7 @@ import { checkEnv, envFilePath, initEnvFile, loadEnvFile, loadProjectEnv, mergeL
 import { hasStanding, promote, promotionStatus } from './standing.js';
 import type { ChangedFile, Tier, WorkOrder } from './types.js';
 import { watch } from './watcher.js';
+import { RESERVED, deliveryFromPlugins, loadPlugins, missingFromConfig, pluginSpecs, type PluginRegistry } from './plugins.js';
 import { newWorkOrder, workOrderNotes } from './workorders.js';
 import { GitTransport } from './workspace.js';
 
@@ -59,6 +60,7 @@ Operate the factory
   standing                     Show standing and promotion progress per tier
   standing --promote <tier> --confirm <name>
   gateway init | serve         Create the Gateway config, or run the Gateway on its own
+  plugins [--plugin <a,b>]     List the plugins loaded and what each adds (also OAFACTORY_PLUGINS)
 
 Inspect
   scoreboard [--json]          Accept rate, cost, escalations, agreement and reverts
@@ -126,6 +128,24 @@ export function checkCredentials(env: NodeJS.ProcessEnv, mode: 'shadow' | 'earne
 
 async function hostFor(flags: Flags, role: 'HARNESS' | 'GATE' | 'WATCHER'): Promise<Host> {
   return detectHost(process.cwd(), { repo: flags.repo as string | undefined, kind: flags.host as string | undefined, env: roleEnv(role) });
+}
+
+/** Plugins are named by whoever runs the factory, on the command line or in the environment. Never by the repository. */
+function plugins(flags: Flags): Promise<PluginRegistry> {
+  return loadPlugins(pluginSpecs(flags.plugin, process.env));
+}
+
+/**
+ * The environment a delivery adapter or signal kind is given. It is the
+ * Watcher's: the Harness and Gate credentials are never in it, whether or not
+ * a Watcher token is set.
+ */
+export function watcherPluginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env };
+  const token = env.OAFACTORY_WATCHER_TOKEN;
+  if (token) Object.assign(out, { GH_TOKEN: token, GITHUB_TOKEN: token, GITLAB_TOKEN: token });
+  for (const r of ['HARNESS', 'GATE', 'WATCHER']) delete out[`OAFACTORY_${r}_TOKEN`];
+  return out;
 }
 
 function stores(flags: Flags) {
@@ -297,6 +317,9 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     if (cfgText === null) throw new Error(`${CONFIG_PATH} does not exist on ${base}`);
     const config = parseFactoryConfig(cfgText);
     for (const p of checkCredentials(process.env, config.autonomy.mode)) err(`warning: ${p}. Fine for shadow mode on your own machine; required before earned mode.`);
+    const registry = await plugins(flags);
+    const missing = missingFromConfig(config, registry, ['runners', 'reviewers']);
+    if (missing.length) throw new Error(missing.join('\n'));
 
     const scope = typeof flags.scope === 'string' ? flags.scope.split(',') : undefined;
     let wo: WorkOrder;
@@ -318,7 +341,7 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
       const results = await runWorkOrder({
         host: harnessHost, gate: { host: gateHost, ledger, store, signer: await signerFrom(flags) }, gateway,
         gatewayUrl: link.url, sandbox, transport: new GitTransport(harnessHost.cloneUrl(), token),
-        gateOptions: { waitMs: Number(flags.wait ?? 30) * 60_000 }, log: err,
+        gateOptions: { waitMs: Number(flags.wait ?? 30) * 60_000 }, log: err, plugins: registry,
         // Always present, so the graph learns from every run; --no-context only stops it telling the agents anything.
         context: graphContext({ db, ledger, store, repo: harnessHost.repo, tell: !flags['no-context'] }),
       }, wo);
@@ -336,14 +359,36 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     const { ledger, store } = stores(flags);
     const gateDeps = flags['merge-reverts'] ? { host: await hostFor(flags, 'GATE'), ledger, store, signer: await signerFrom(flags) } : undefined;
     const every = Number(flags.every ?? 0);
+    const registry = await plugins(flags);
     for (;;) {
-      const events = await watch({ host, ledger, store, gate: gateDeps });
+      // The config is read again each pass, as the Watcher itself does, so a changed config is never judged with stale adapters.
+      const text = await host.readFile(CONFIG_PATH, await host.defaultBranch());
+      const config = text === null ? null : parseFactoryConfig(text);
+      const delivery = config?.delivery ? deliveryFromPlugins(config, registry, { env: watcherPluginEnv() }) : undefined;
+      const signals = Object.fromEntries(registry.names('signals').map((n) => [n, registry.signal(n)!]));
+      const events = await watch({ host, ledger, store, gate: gateDeps, delivery, signals });
       if (flags.json) out(JSON.stringify(events));
       else if (events.length === 0) out('Nothing to watch.');
       else for (const e of events) out(`#${String(e.change).padEnd(6)} ${e.action.padEnd(9)} ${e.receipt_id}  ${e.detail ?? ''}${e.demoted ? `  standing removed at tier ${e.demoted.join(', ')}` : ''}`);
       if (!every) return 0;
       await new Promise((r) => setTimeout(r, every * 60_000));
     }
+  },
+
+  async plugins(_a, flags) {
+    const registry = await plugins(flags);
+    if (flags.json) { out(JSON.stringify(registry.plugins.map((p) => ({ name: p.name, api: p.api, delivery: Object.keys(p.delivery ?? {}), signals: Object.keys(p.signals ?? {}), runners: Object.keys(p.runners ?? {}), reviewers: Object.keys(p.reviewers ?? {}) })), null, 2)); return 0; }
+    if (!registry.plugins.length) out('No plugins loaded. Name them with --plugin <package,...> or OAFACTORY_PLUGINS.');
+    for (const p of registry.plugins) {
+      out(`${p.name}  (plugin API ${p.api})`);
+      for (const [kind, label] of [['delivery', 'delivery adapters'], ['signals', 'signal kinds'], ['runners', 'runners'], ['reviewers', 'reviewers']] as const) {
+        const names = Object.keys(p[kind] ?? {});
+        if (names.length) out(`  ${label}: ${names.join(', ')}`);
+      }
+    }
+    out('');
+    out(`Built in: runners ${RESERVED.runners.join(', ')}; reviewers ${RESERVED.reviewers.join(', ')}; signal kinds ${RESERVED.signals.join(', ')}; no delivery adapters.`);
+    return 0;
   },
 
   async standing(_a, flags) {
@@ -584,7 +629,7 @@ export async function main(argv: string[]): Promise<number> {
       'no-comment': { type: 'boolean' }, 'merge-reverts': { type: 'boolean' }, 'no-context': { type: 'boolean' },
       repo: { type: 'string' }, host: { type: 'string' }, ledger: { type: 'string' }, base: { type: 'string' }, scope: { type: 'string' }, wait: { type: 'string' },
       issue: { type: 'string' }, sandbox: { type: 'string' }, image: { type: 'string' }, network: { type: 'string' }, signer: { type: 'string' }, 'signing-key': { type: 'string' },
-      'gateway-config': { type: 'string' }, listen: { type: 'string' }, every: { type: 'string' }, promote: { type: 'string' }, confirm: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' }, trials: { type: 'string' }, task: { type: 'string' }, baseline: { type: 'string' }, port: { type: 'string' }, evals: { type: 'string' },
+      'gateway-config': { type: 'string' }, listen: { type: 'string' }, every: { type: 'string' }, plugin: { type: 'string' }, promote: { type: 'string' }, confirm: { type: 'string' }, key: { type: 'string' }, out: { type: 'string' }, trials: { type: 'string' }, task: { type: 'string' }, baseline: { type: 'string' }, port: { type: 'string' }, evals: { type: 'string' },
     },
   });
   if (values.version) { out(VERSION); return 0; }

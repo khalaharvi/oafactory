@@ -136,6 +136,10 @@ Inside the Sandbox the agent gets:
 
 The task arrives in an environment variable, never spliced into a shell command, so issue text cannot inject commands into the Harness.
 
+### Runners and reviewers from plugins
+
+A [plugin](/plugins/runners-and-reviewers) can give a command a name, so `use: my-agent` works once the plugin is loaded with `--plugin` or `OAFACTORY_PLUGINS`.
+
 ### Reviewers
 
 `builtin` sends the task, the diff and the base branch's instruction files to the reviewer model through the Gateway. The reviewer judges four things separately, each as pass, fail or unknown:

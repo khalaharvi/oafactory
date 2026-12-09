@@ -1,0 +1,59 @@
+---
+title: Signal kinds
+description: Add your own measure of whether an environment is healthy, such as queue depth or a synthetic check.
+---
+
+A signal is a named measurement of an environment. The Watcher reads each one after a change is delivered, and a change is healthy only if every signal is. Three kinds are built in:
+
+| Kind | Healthy when |
+|---|---|
+| `deployment_state` | The deployment is `ready` |
+| `http` | The status your [delivery adapter](/plugins/delivery-adapters) reads for `url` equals `expect_status` |
+| `error_rate` | The rate your delivery adapter reads is at most `max` |
+
+A plugin adds more. A signal kind does its own reading, so it works with any delivery adapter.
+
+## Write one
+
+```js
+export default {
+  name: 'oafactory-plugin-queues',
+  api: 1,
+  signals: {
+    'queue-depth': {
+      async read(signal, deployment, ctx) {
+        const depth = await fetchDepth(signal.with.queue, ctx.env.QUEUE_TOKEN);
+        return { value: depth, source: `queue api: ${signal.with.queue}` };
+      },
+      judge(signal, reading) {
+        return reading.value <= signal.with.max ? 'healthy' : 'unhealthy';
+      },
+    },
+  },
+};
+```
+
+| Part | Meaning |
+|---|---|
+| `read` | Fetch a number from outside the repository. `source` says where it came from, and is written to the Ledger with the value |
+| `judge` | Compare the value with the options in the config. Return `healthy` or `unhealthy` |
+
+## Use it in a config
+
+Options for a plugin's kind go under `with`. They are read from the base branch, like every threshold, so a change cannot loosen the limit it will be judged by.
+
+```yaml
+signals:
+  - { id: backlog, use: queue-depth, with: { queue: orders, max: 100 }, window_minutes: 30 }
+```
+
+## What counts as unknown
+
+Unknown is never healthy. A signal is unknown when:
+
+- `read` returns `value: null` or `NaN`;
+- `read` throws, or does not answer within a minute;
+- `judge` throws, or returns anything other than `healthy` or `unhealthy`;
+- the config names a kind that no loaded plugin provides.
+
+A signal still unknown at the end of its `window_minutes` is treated as unhealthy. Without `window_minutes`, the window is the watch window. So a broken signal cannot let a change count as held: it stops the change counting, and for a change the factory merged it ends in a rollback where the config allows one.

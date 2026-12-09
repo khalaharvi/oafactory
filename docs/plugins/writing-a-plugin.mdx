@@ -1,0 +1,67 @@
+---
+title: Writing a plugin
+description: The plugin contract, the rules a plugin must follow, and how to publish one.
+---
+
+A plugin is a module that exports one object, as its default export or as `plugin`.
+
+```js
+// index.mjs
+export default {
+  name: 'oafactory-plugin-example',
+  api: 1,
+  delivery: { /* name: (environment, ctx) => Delivery */ },
+  signals: { /* name: { read, judge } */ },
+  runners: { /* name: 'shell command' */ },
+  reviewers: { /* name: 'shell command' */ },
+};
+```
+
+Every part but `name` and `api` is optional. Include only what you add.
+
+| Field | Meaning |
+|---|---|
+| `name` | The plugin's name. Use the package name |
+| `api` | The version of the plugin contract it was written for. This OAFactory speaks `1` |
+| `delivery` | [Delivery adapters](/plugins/delivery-adapters), by name |
+| `signals` | [Signal kinds](/plugins/signal-kinds), by name |
+| `runners`, `reviewers` | [Commands](/plugins/runners-and-reviewers), by name |
+
+TypeScript types are exported from `oafactory`: `Plugin`, `PluginContext`, `Delivery`, `Deployment`, `SignalKind`, `SignalReading`, `Health`.
+
+```ts
+import type { Plugin } from 'oafactory';
+
+const plugin: Plugin = { name: 'oafactory-plugin-example', api: 1, runners: { 'my-agent': 'my-agent "$OAFACTORY_TASK"' } };
+export default plugin;
+```
+
+## Rules
+
+- **Names** are lower-case letters, digits, dots, dashes and underscores, starting with a letter or digit.
+- **A plugin adds names. It does not replace them.** These are built in and refused: runners `builtin`, `command`, `mini-swe-agent`, `claude-code`, `pi`, `codex`; reviewers `builtin`, `command`; signal kinds `deployment_state`, `http`, `error_rate`.
+- **One plugin per name.** If two loaded plugins define the same name, the second is refused.
+- **The contract version must match.** A plugin with another `api` is refused when it loads, so an old plugin fails at once and not halfway through a rollback.
+- **Unknown parts are refused.** A plugin with a field this OAFactory does not know, such as `hooks`, does not load. That keeps a plugin written for a later version from half-working.
+- **Credentials come through the context.** A delivery adapter or signal kind is given `ctx.env`, the Watcher's environment with the Harness and Gate credentials removed. Read your API token from there. Do not read it from the repository.
+
+## What you are told when it goes wrong
+
+Every refusal says what to do next. For example:
+
+```text
+"./mine.mjs" is not a usable OAFactory plugin: it was written for plugin API 0, and this OAFactory speaks 1. Install a matching version of the plugin
+plugin "mine" defines the runner "builtin", which is built in. A plugin may add names, not replace them; rename it in the plugin.
+plugins "one" and "two" both define the runner "agent". Load only one of them.
+```
+
+## Publish it
+
+1. Name the package so people can find it. `oafactory-plugin-<what it adds>` is the convention.
+2. Publish it to npm as an ES module with the plugin as its default export. Point `exports` or `main` in `package.json` at a file inside the package; an entry that points outside it is not loaded.
+3. Say in its README which names it adds, which credentials it reads from the environment, and what you ran it against.
+4. Add it to the [plugin list](/plugins/list).
+
+## A complete example
+
+The repository's test suite loads a small, complete plugin: [`packages/oafactory/test/fixtures/example-plugin.mjs`](https://github.com/khalaharvi/oafactory/blob/main/packages/oafactory/test/fixtures/example-plugin.mjs). It adds one of each kind, and the tests use it to drive a rollback from end to end.

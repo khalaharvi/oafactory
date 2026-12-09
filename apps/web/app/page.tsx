@@ -197,7 +197,7 @@ export default function Home() {
             <div><h3>No account, no telemetry</h3><p>A command-line tool that runs on your machine. It talks to your Git host and your AI provider, and to nobody else.</p></div>
             <div><h3>Bring any agent and any model</h3><p>If it runs from a command line, it works. You pay your AI provider directly, and the work order's budget caps it.</p></div>
           </div>
-          <p className="more"><Link href="/docs/free-and-open">What is free, and what you still pay others for</Link></p>
+          <p className="more"><Link href="/docs/free-and-open">What is free, and what you still pay others for</Link> · <Link href="/docs/plugins/overview">Extend it with plugins</Link></p>
         </div>
       </section>
 

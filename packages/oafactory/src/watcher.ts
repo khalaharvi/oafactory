@@ -1,5 +1,5 @@
 import { CONFIG_PATH, parseFactoryConfig, type FactoryConfig } from './config.js';
-import { lastHealthy, observe, type Delivery, type Environment, type EnvironmentVerdict } from './delivery/index.js';
+import { lastHealthy, observe, type Delivery, type Environment, type EnvironmentVerdict, type SignalJudges } from './delivery/index.js';
 import { gateRevert, type GateDeps } from './gate.js';
 import type { Host } from './host/types.js';
 import type { Ledger, OutcomeEnvironment, OutcomeRecord, Store } from './ledger.js';
@@ -15,6 +15,10 @@ export interface WatchDeps {
   gate?: GateDeps;
   /** Reads deployments and signals, and requests rollbacks. Required when the config has `delivery`. */
   delivery?: Delivery;
+  /** Judges for signal kinds that plugins provide. */
+  signals?: SignalJudges;
+  /** How long one signal read may take before it counts as no data. */
+  signalTimeoutMs?: number;
 }
 
 export interface WatchEvent {
@@ -115,7 +119,7 @@ export async function watch(deps: WatchDeps): Promise<WatchEvent[]> {
     const mergedAt = new Date(change.mergedAt ?? now.toISOString());
     const verdicts: EnvironmentVerdict[] = [];
     for (const environment of environments) {
-      const v = await observe({ delivery: deps.delivery!, host, branch, environment, mergeSha, mergedAt, later, now, windowHours: config.watch.window_hours });
+      const v = await observe({ delivery: deps.delivery!, host, branch, environment, mergeSha, mergedAt, later, now, windowHours: config.watch.window_hours, signals: deps.signals, signalTimeoutMs: deps.signalTimeoutMs });
       verdicts.push(v);
       // "A deployment containing a factory-merged change reaches a final state": one record per deployment.
       if (v.deployment && (v.state === 'ready' || v.state === 'failed' || v.state === 'rolled_back')) {

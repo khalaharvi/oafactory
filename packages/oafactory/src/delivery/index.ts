@@ -35,6 +35,8 @@ export interface Delivery {
 }
 
 export type Health = 'healthy' | 'unhealthy' | 'unknown';
+/** How to judge signal kinds the factory does not define, by name. */
+export type SignalJudges = Record<string, { judge(signal: Signal, reading: SignalReading): Health }>;
 
 export interface SignalVerdict { id: string; value: number | null; health: Health; source: string }
 
@@ -42,8 +44,15 @@ export interface SignalVerdict { id: string; value: number | null; health: Healt
  * Judge one reading against the threshold in the base-branch config.
  * "A signal with no data is `unknown`. `unknown` is never healthy."
  */
-export function judgeSignal(signal: Signal, reading: SignalReading): Health {
+export function judgeSignal(signal: Signal, reading: SignalReading, kinds: SignalJudges = {}): Health {
   if (reading.value === null || Number.isNaN(reading.value)) return 'unknown';
+  const kind = kinds[signal.use];
+  if (kind) {
+    // A plugin's answer is used only if it is one of the three. Anything else is no answer.
+    let health: unknown;
+    try { health = kind.judge(signal, reading); } catch { return 'unknown'; }
+    return health === 'healthy' || health === 'unhealthy' ? health : 'unknown';
+  }
   if (signal.use === 'http') return reading.value === signal.expect_status ? 'healthy' : 'unhealthy';
   if (signal.use === 'error_rate') return reading.value <= signal.max! ? 'healthy' : 'unhealthy';
   return 'unknown';
@@ -80,6 +89,10 @@ export interface ObserveInput {
   later: CommitInfo[];
   now: Date;
   windowHours: number;
+  /** Judges for signal kinds that plugins provide. A kind with no judge is never healthy. */
+  signals?: SignalJudges;
+  /** How long one signal read may take before it counts as no data. Default one minute. */
+  signalTimeoutMs?: number;
 }
 
 /** Steps 1 to 3 of spec v0.2 section 7, for one change and one environment. It changes nothing. */
@@ -106,8 +119,8 @@ export async function observe(i: ObserveInput): Promise<EnvironmentVerdict> {
     if (s.use === 'deployment_state') { signals.push({ id: s.id, value: null, health: 'healthy', source: `deployment ${first.id} is ready` }); continue; }
     let reading: SignalReading;
     // A source that cannot be read has no data. It is not a reason to call the change healthy.
-    try { reading = await delivery.readSignal(env.id, s, first); } catch (e) { reading = { value: null, source: `could not be read: ${(e as Error).message}` }; }
-    let health = judgeSignal(s, reading);
+    try { reading = await within(delivery.readSignal(env.id, s, first), i.signalTimeoutMs ?? 60_000); } catch (e) { reading = { value: null, source: `could not be read: ${(e as Error).message}` }; }
+    let health = judgeSignal(s, reading, i.signals);
     const windowMs = (s.window_minutes ?? i.windowHours * 60) * 60_000;
     // "If it is still `unknown` at the end of its window, treat it as unhealthy."
     if (health === 'unknown' && age >= windowMs) { health = 'unhealthy'; reason ??= `signal ${s.id} had no data for its whole window`; }
@@ -116,6 +129,13 @@ export async function observe(i: ObserveInput): Promise<EnvironmentVerdict> {
   }
   const result: Health = signals.some((s) => s.health === 'unhealthy') ? 'unhealthy' : signals.some((s) => s.health === 'unknown') ? 'unknown' : 'healthy';
   return { ...base, result, signals, commits, ...(reason ? { reason } : {}) };
+}
+
+/** A source that never answers must not stall the Watcher: after `ms` the read fails, which is no data. */
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${Math.round(ms / 1000)}s`)), ms); });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
 /** The commits a deployment added over the one it replaced, read from the default branch. */
