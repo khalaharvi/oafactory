@@ -27,17 +27,17 @@ jobs:
       actions: read         # download the test-report artifact for test-integrity evidence
       checks: read          # read the required checks
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run build
       # The Ledger is a SQLite file. In shadow mode it only records receipts, so a best-effort
       # cache that carries it from run to run is enough; standing is never used to merge here.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ledger
           key: oafactory-ledger-${{ github.run_id }}
@@ -59,7 +59,7 @@ jobs:
           for n in $numbers; do
             node packages/oafactory/dist/bin.js gate "$n" --repo "$GITHUB_REPOSITORY" --wait 10
           done
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: always()
         with:
           path: ${{ runner.temp }}/ledger
