@@ -26,7 +26,7 @@ jobs:
       # Read by the publish step's condition: a step's own env is not visible to its `if`.
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Find the version and whether it is already tagged
         id: version
         run: |
@@ -49,7 +49,7 @@ jobs:
             echo "::error::CHANGELOG.md has no entry for $VERSION"
             exit 1
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.version.outputs.release == 'true'
         with: { node-version: 22, cache: npm }
       - name: Test and build
@@ -79,7 +79,7 @@ jobs:
           ls -l artifacts
       - name: Attest how the tarballs were built
         if: steps.version.outputs.release == 'true'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: artifacts/*.tgz
       - name: Create the tag and the GitHub release
