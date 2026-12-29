@@ -73,7 +73,8 @@ const delivery = z.object({
  */
 const source = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
-  on: z.enum(['check_failed', 'check_flaky', 'revert_followup', 'rollback_followup']),
+  // `plugin_gap` is an extension: the spec names the first four.
+  on: z.enum(['check_failed', 'check_flaky', 'revert_followup', 'rollback_followup', 'plugin_gap']),
   scope: z.object({ paths: paths.min(1) }).strict(),
   budget: z.object({
     usd_per_run: z.number().positive().optional(),

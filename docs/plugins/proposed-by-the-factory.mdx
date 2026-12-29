@@ -1,0 +1,57 @@
+---
+title: Plugins the factory proposes
+description: How the factory notices that a plugin is missing, tells a person, and can draft one. It never loads a plugin itself.
+---
+
+The factory can notice that it lacks something a plugin would give it. When it does, it opens a proposal for a person. If a person has authorized it to, it also drafts the plugin as an ordinary change. It never loads a plugin: that stays with the person who runs the factory, as [Who decides what loads](/plugins/overview) explains.
+
+This is part of [self-raised work](/concepts/self-raised-work). It does nothing unless the config has `sources`.
+
+## What counts as a gap
+
+Each gap is a fact the Originator reads for itself: from the config on the default branch, from the plugins it was started with, or from records the Watcher wrote to the Ledger. Text in an issue, a log or a commit message is never a gap.
+
+| Gap | The factory sees | Proposal |
+|---|---|---|
+| A missing name | The config names a delivery adapter, signal kind, runner or reviewer that is not built in and that no loaded plugin provides | Write a plugin that provides it |
+| Changes never seen delivered | The last 3 merged changes in a row ended as `not_delivered` in an environment | Write a delivery adapter that can see deployments there |
+| A signal with no data | A signal had no reading for its whole window for the last 2 changes in a row | Write a signal kind that can read it |
+| Rollbacks refused | The last 2 rollbacks of an environment, drills included, were refused or failed, with none working in between | Write a delivery adapter whose rollback works there |
+
+The numbers are fixed. A run that is broken, for example by one change that is delivered, starts the count again, and a later run is a new gap.
+
+For the first gap the Originator has to know what is loaded, so start it with the same plugins as the Watcher:
+
+```bash
+oafactory originate --plugin my-platform-plugin
+```
+
+## What happens
+
+For every gap the Originator opens one issue with the label `oafactory-proposal`. The issue says what is missing in fixed wording, points at the [plugin list](/plugins/list) in case a plugin that fills the gap exists already, and says that it authorizes nothing. It is opened once per gap, however often the Originator runs.
+
+That is all, unless the config has a source for plugin gaps and a person has authorized it:
+
+```yaml
+sources:
+  - id: draft-plugins
+    on: plugin_gap
+    scope: { paths: ["plugins/"] }
+    limits: { per_day: 1, usd_per_week: 10 }
+```
+
+```bash
+oafactory sources authorize draft-plugins --confirm <your name>
+```
+
+Then the Originator also raises a work order to write the plugin. Its scope and budget are the source's. Its intent is fixed wording with the name or the environment filled in, and it tells the Worker not to load the plugin and not to change the factory config. The change goes through the Gate like any other: same tier rules, same evidence, same review.
+
+## What the factory still cannot do
+
+- **Load a plugin.** Plugins are named on the command line or in `OAFACTORY_PLUGINS`, by a person. No work order, proposal or merged change can alter that.
+- **Change the config to use one.** The config is a protected path, and a source's scope may not include a protected path.
+- **Close the gap by itself.** After the draft is merged the gap is still there. It closes when a person loads a plugin that fills it. The factory does not raise the same gap twice.
+
+<Warning>
+Do not load a plugin straight from a directory the factory can merge changes into, such as `plugins/` in the repository it works on. A later merged change to that directory would then run with the Watcher's credentials without anyone reading it. Read the draft, then publish it or copy it somewhere outside the repository, and load that.
+</Warning>

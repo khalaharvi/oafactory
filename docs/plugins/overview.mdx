@@ -59,7 +59,7 @@ This matters because a delivery adapter runs with the Watcher's credentials. If 
 
 Keep it that way when you load a plugin from a path: point at a file outside the repository the factory works on. A plugin file inside that repository can be changed by a merged change, which is the thing this rule exists to prevent.
 
-If a config names something no loaded plugin provides, `oafactory run` and `oafactory watch` stop before doing any work and say which name is missing.
+If a config names something no loaded plugin provides, `oafactory run` and `oafactory watch` stop before doing any work and say which name is missing. With self-raised work turned on, the factory also [opens a proposal for the missing plugin](/plugins/proposed-by-the-factory).
 
 <Warning>
 A delivery adapter or signal kind is code you give a production credential to. Read a plugin before you load it, and pin its version in your lockfile. Nobody at OAFactory reviews the plugins on the [list](/plugins/list).

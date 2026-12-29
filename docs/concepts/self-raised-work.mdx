@@ -55,6 +55,7 @@ oafactory run ~/.oafactory/work-orders/<repo>/src-fix-checks-<id>.yaml
 | `check_flaky` | The Watcher has recorded the same check as flaky 3 times | check name, count |
 | `revert_followup` | The Watcher reverted a change the factory merged | change number, receipt id |
 | `rollback_followup` | The Watcher rolled back a change the factory merged | change number, receipt id |
+| `plugin_gap` | The factory lacks something a plugin would give it. See [Plugins the factory proposes](/plugins/proposed-by-the-factory) | the gap, and a name or an environment from the config |
 
 The Originator reads check results from the Git host and outcomes from the Ledger. Text in an issue, a comment, a log or a commit message is never a trigger.
 
