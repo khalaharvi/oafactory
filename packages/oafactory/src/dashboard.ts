@@ -46,6 +46,47 @@ export interface RepoSummary {
   history: Array<{ tier: Tier; standing: boolean; reason: string; confirmed_by: string | null; at: string }>;
   scoreboard: Scoreboard;
   watching: number;
+  control: RepoControl;
+}
+
+/**
+ * The records of spec v0.2 that are not about one change: pauses, source
+ * authorizations, work the factory raised itself, and rollback drills. The
+ * dashboard has the Ledger and not the config, so it shows the last record of
+ * each and does not work out what only the config can say: a pause set in the
+ * config, an authorization that has since expired or whose entry changed, or
+ * a drill that is too old.
+ */
+export interface RepoControl {
+  /** The pause in the Ledger, when the last pause record is a pause. */
+  paused: { by: string; reason: string; at: string } | null;
+  /** The last authorization record for each source. */
+  sources: Array<{ source: string; action: 'authorize' | 'revoke' | 'lapse'; by: string; reason: string | null; at: string; raised: number; proposed: number }>;
+  /** Work the factory raised or proposed itself, newest first, the last 10. */
+  originations: Array<{ source: string | null; action: 'raised' | 'proposed'; work_order: string | null; issue: number | null; reason: string | null; at: string }>;
+  /** The last rollback drill, or rollback the Watcher asked for, in each environment. */
+  drills: Array<{ environment: string; event: 'drill' | 'drill_failed' | 'rollback_requested' | 'rollback_refused'; by: string | null; at: string }>;
+}
+
+export function repoControl(ledger: Ledger, repo: string): RepoControl {
+  const lastPause = ledger.pauses(repo).at(-1)?.record;
+  const originations = ledger.originations(repo).map((o) => o.record);
+  const sources = new Map<string, RepoControl['sources'][number]>();
+  for (const { record: a } of ledger.authorizations(repo)) {
+    sources.set(a.source, { source: a.source, action: a.action, by: a.by, reason: a.reason ?? null, at: a.at,
+      raised: originations.filter((o) => o.source === a.source && o.action === 'raised').length,
+      proposed: originations.filter((o) => o.source === a.source && o.action === 'proposed').length });
+  }
+  const drills = new Map<string, RepoControl['drills'][number]>();
+  for (const { record: d } of ledger.deployments(repo)) {
+    if (d.event === 'drill' || d.event === 'drill_failed' || d.event === 'rollback_requested' || d.event === 'rollback_refused') drills.set(d.environment, { environment: d.environment, event: d.event, by: d.by ?? null, at: d.at });
+  }
+  return {
+    paused: lastPause?.action === 'pause' ? { by: lastPause.by, reason: lastPause.reason, at: lastPause.at } : null,
+    sources: [...sources.values()].sort((a, b) => a.source.localeCompare(b.source)),
+    originations: originations.slice(-10).reverse().map((o) => ({ source: o.source, action: o.action, work_order: o.work_order ?? null, issue: o.issue ?? null, reason: o.reason ?? null, at: o.at })),
+    drills: [...drills.values()].sort((a, b) => a.environment.localeCompare(b.environment)),
+  };
 }
 
 export interface DashboardData {
@@ -101,14 +142,17 @@ export function dashboardData(src: DashboardSource): DashboardData {
     };
   }).sort((a, b) => b.issued_at.localeCompare(a.issued_at));
 
-  const repoNames = [...new Set([...receipts.map((r) => r.repo), ...ledger.standings().map((s) => s.repo)])].sort();
+  // A repository can have a pause, an authorization or a proposal before it has a receipt.
+  const repoNames = [...new Set([...receipts.map((r) => r.repo), ...ledger.standings().map((s) => s.repo), ...ledger.pauses().map((p) => p.repo),
+    ...ledger.authorizations().map((a) => a.repo), ...ledger.originations().map((o) => o.repo)])].sort();
   const repos: RepoSummary[] = repoNames.map((repo) => ({
     repo,
-    standing: ([0, 1] as Tier[]).filter((t) => hasStanding(ledger, repo, t)),
+    standing: ([0, 1, 2] as Tier[]).filter((t) => hasStanding(ledger, repo, t)),
     history: ledger.standings(repo).map(({ record: s }) => ({ tier: s.tier, standing: s.standing, reason: s.reason, confirmed_by: s.confirmed_by ?? null, at: s.at })),
     scoreboard: scoreboard(ledger, repo),
     // Merged or would-merge changes with no outcome yet: what `oafactory watch` still has to settle.
     watching: receipts.filter((r) => r.repo === repo && !r.outcome && (r.decision === 'merge' || r.decision === 'would_merge')).length,
+    control: repoControl(ledger, repo),
   }));
 
   const active: ActiveRun[] = src.runs().filter((r) => ACTIVE.has(r.state)).map((r) => ({
