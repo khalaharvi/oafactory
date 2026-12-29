@@ -116,7 +116,9 @@ sources:
 | Field | Meaning |
 |---|---|
 | `id` | A name for the source. Unique; lowercase letters, digits and hyphens. It becomes `requested_by` on the work orders it raises |
-| `on` | `check_failed`, `check_flaky`, `revert_followup`, `rollback_followup` or `plugin_gap` |
+| `on` | `check_failed`, `check_flaky`, `revert_followup`, `rollback_followup`, `plugin_gap` or `plugin` |
+| `use` | Only with `on: plugin`, and required there: the [source kind](/plugins/source-kinds) a loaded plugin provides |
+| `with` | Only with `on: plugin`: options passed to the source kind. Part of what a person authorizes |
 | `scope.paths` | The scope of every work order the source raises. It may not overlap `protected` |
 | `budget` | Optional. The budget of every work order the source raises, within the config's ceilings |
 | `limits.per_day` | Required. Work orders the source may raise in 24 hours |

@@ -181,6 +181,18 @@ export function watcherPluginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.P
   return out;
 }
 
+/**
+ * The environment a plugin's source kind is given. It holds no role credential
+ * and no Git host token: a source kind reads facts, and only the Originator
+ * opens issues.
+ */
+export function originatorPluginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env };
+  for (const r of ROLES) delete out[`OAFACTORY_${r}_TOKEN`];
+  for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GITLAB_TOKEN']) delete out[k];
+  return out;
+}
+
 /** The factory config as the default branch has it. */
 async function baseConfig(host: Host) {
   const text = await host.readFile(CONFIG_PATH, await host.defaultBranch());
@@ -424,7 +436,7 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     // package runs its top-level code in this process, as it does in the Watcher.
     const registry = await plugins(flags);
     for (;;) {
-      const events = await originate({ host, ledger, plugins: registry });
+      const events = await originate({ host, ledger, plugins: registry, pluginEnv: originatorPluginEnv() });
       // The origination is in the Ledger before the file is written, so a trigger is never raised twice.
       const saved = new Map<string, string>();
       for (const e of events) if (e.work_order) saved.set(e.work_order.id, await saveWorkOrder(workOrderDir(host.repo), e.work_order));
@@ -527,17 +539,17 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
 
   async plugins(_a, flags) {
     const registry = await plugins(flags);
-    if (flags.json) { out(JSON.stringify(registry.plugins.map((p) => ({ name: p.name, api: p.api, delivery: Object.keys(p.delivery ?? {}), signals: Object.keys(p.signals ?? {}), runners: Object.keys(p.runners ?? {}), reviewers: Object.keys(p.reviewers ?? {}) })), null, 2)); return 0; }
+    if (flags.json) { out(JSON.stringify(registry.plugins.map((p) => ({ name: p.name, api: p.api, delivery: Object.keys(p.delivery ?? {}), signals: Object.keys(p.signals ?? {}), runners: Object.keys(p.runners ?? {}), reviewers: Object.keys(p.reviewers ?? {}), sources: Object.keys(p.sources ?? {}) })), null, 2)); return 0; }
     if (!registry.plugins.length) out('No plugins loaded. Name them with --plugin <package,...> or OAFACTORY_PLUGINS.');
     for (const p of registry.plugins) {
       out(`${p.name}  (plugin API ${p.api})`);
-      for (const [kind, label] of [['delivery', 'delivery adapters'], ['signals', 'signal kinds'], ['runners', 'runners'], ['reviewers', 'reviewers']] as const) {
+      for (const [kind, label] of [['delivery', 'delivery adapters'], ['signals', 'signal kinds'], ['runners', 'runners'], ['reviewers', 'reviewers'], ['sources', 'source kinds']] as const) {
         const names = Object.keys(p[kind] ?? {});
         if (names.length) out(`  ${label}: ${names.join(', ')}`);
       }
     }
     out('');
-    out(`Built in: runners ${RESERVED.runners.join(', ')}; reviewers ${RESERVED.reviewers.join(', ')}; signal kinds ${RESERVED.signals.join(', ')}; delivery adapters ${RESERVED.delivery.join(', ')}.`);
+    out(`Built in: runners ${RESERVED.runners.join(', ')}; reviewers ${RESERVED.reviewers.join(', ')}; signal kinds ${RESERVED.signals.join(', ')}; delivery adapters ${RESERVED.delivery.join(', ')}; source kinds ${RESERVED.sources.join(', ')}.`);
     return 0;
   },
 

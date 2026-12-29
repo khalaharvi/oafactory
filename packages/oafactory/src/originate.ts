@@ -5,7 +5,7 @@ import type { AuthorizationRecord, Ledger, OriginationRecord, ReceiptRecord, Sto
 import { matchesPattern } from './paths.js';
 import { pauseState } from './pause.js';
 import { pluginGapIntent, pluginGapTriggers } from './plugin-gaps.js';
-import type { PluginRegistry } from './plugins.js';
+import { SOURCE_FACTS_PER_PASS, sourceIntent, type PluginRegistry } from './plugins.js';
 import type { ReceiptPredicate } from './receipt.js';
 import type { WorkOrder } from './types.js';
 
@@ -123,6 +123,12 @@ export interface Trigger {
   on: Source['on'];
   key: string;
   fields: Record<string, string | number>;
+  /** For a plugin's source kind: the intent, already built from the plugin's fixed wording and checked fields. */
+  intent?: string;
+  /** For a plugin's source kind: why the fact is not usable. */
+  invalid?: string;
+  /** For a plugin's source kind: the one source that read it. */
+  only?: string;
   /** Set when the work may not be started by the factory, whatever source covers it. */
   proposeBecause?: string;
   /** True when the proposal is about a protected path, and so is rate-limited. */
@@ -134,7 +140,7 @@ const PATTERNS: Record<string, RegExp> = {
   commit: /^[0-9a-f]{7,64}$/,
   receipt: /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/,
   gap: /^(missing|not_delivered|no_data|rollback_refused)$/,
-  kind: /^(delivery|signals|runners|reviewers)$/,
+  kind: /^(delivery|signals|runners|reviewers|sources)$/,
   // Names and ids from the config. They are put in a work order's intent, so they may hold nothing but a name.
   name: /^[A-Za-z0-9][A-Za-z0-9._:@\/-]{0,79}$/,
   environment: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
@@ -152,12 +158,15 @@ export function validFields(fields: Record<string, string | number>): boolean {
  */
 export function intentFor(t: Trigger): string {
   const f = t.fields;
+  if (t.intent !== undefined) return t.intent;
   switch (t.on) {
     case 'check_failed': return `Fix the failing check "${f.check}"\n\nThe required check "${f.check}" failed on the default branch at commit ${f.commit}. Find the cause by running the project's checks, and fix it. Do not edit, skip or delete an existing test to make the check pass.`;
     case 'check_flaky': return `Make the check "${f.check}" reliable\n\nThe required check "${f.check}" has failed and then passed on rerun ${f.count} times. Find what makes it unreliable and fix that. Do not skip the test or add a retry around it.`;
     case 'revert_followup': return `Redo change #${f.change} so that it passes\n\nChange #${f.change} (receipt ${f.receipt}) was merged and then reverted. Make the change again in a way that does not fail, and add a test that would have caught the failure.`;
     case 'plugin_gap': return pluginGapIntent(f);
     case 'rollback_followup': return `Redo change #${f.change} so that it can be delivered\n\nChange #${f.change} (receipt ${f.receipt}) was merged, delivered and rolled back. Make the change again in a way that stays healthy when delivered, and add a test that would have caught the failure.`;
+    // A source kind from a plugin always carries its intent. Anything else is not a trigger the factory knows.
+    default: throw new Error(`no wording for the trigger kind "${t.on}"`);
   }
 }
 
@@ -206,8 +215,12 @@ export interface OriginateDeps {
   host: Host;
   ledger: Ledger;
   now?: () => Date;
-  /** What this process loaded. Needed to tell that the config names something nothing provides. */
+  /** What this process loaded. Needed to tell that the config names something nothing provides, and to read a plugin's source kinds. */
   plugins?: PluginRegistry;
+  /** The environment a plugin's source kind is given. It holds no role credential. */
+  pluginEnv?: NodeJS.ProcessEnv;
+  /** How long one source kind may take to answer. */
+  sourceTimeoutMs?: number;
 }
 
 export interface OriginateEvent {
@@ -265,8 +278,33 @@ export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> 
   const done = new Set(ledger.originations(host.repo).map((o) => `${o.record.source ?? '-'}#${o.record.trigger_key}`));
   const raisedToday = () => ledger.originations(host.repo).filter((o) => o.record.action === 'raised' && now.getTime() - Date.parse(o.record.at) < DAY);
 
-  for (const t of await triggers(host, ledger, config, deps.plugins)) {
-    const covering = config.sources.filter((s) => s.on === t.on);
+  const all = await triggers(host, ledger, config, deps.plugins);
+  // Source kinds a plugin provides. Each is read for one source, with that source's options, and only while a person's
+  // authorization for it is current: an unauthorized source does not even ask.
+  for (const source of config.sources) {
+    if (source.on !== 'plugin') continue;
+    const name = source.use!;
+    const kind = deps.plugins?.source(name);
+    if (!kind) { events.push({ source: source.id, trigger: `plugin:${name}`, action: 'skipped', detail: `source "${source.id}" raises nothing: nothing loaded provides the source kind "${name}". Load a plugin that does with --plugin <package>` }); continue; }
+    const auth = current(ledger, config, host.repo, source, now);
+    if (!auth.record) { events.push({ source: source.id, trigger: `plugin:${name}`, action: 'skipped', detail: `source "${source.id}" raises nothing: ${auth.reason}` }); continue; }
+    let facts: unknown;
+    try {
+      facts = await Promise.race([
+        kind.read({ id: source.id, with: source.with ?? {} }, { env: deps.pluginEnv ?? {}, repo: host.repo, now }),
+        new Promise((_r, reject) => setTimeout(() => reject(new Error('it did not answer in time')), deps.sourceTimeoutMs ?? 60_000).unref()),
+      ]);
+    } catch (e) { events.push({ source: source.id, trigger: `plugin:${name}`, action: 'skipped', detail: `the source kind "${name}" could not be read: ${String((e as Error).message).slice(0, 200)}` }); continue; }
+    if (!Array.isArray(facts)) { events.push({ source: source.id, trigger: `plugin:${name}`, action: 'skipped', detail: `the source kind "${name}" did not return a list of facts` }); continue; }
+    for (const fact of facts.slice(0, SOURCE_FACTS_PER_PASS) as Array<{ key?: unknown; fields?: unknown }>) {
+      const made = typeof fact?.key === 'string' && fact.key ? sourceIntent(kind, fact.fields) : { invalid: 'it has no key' };
+      // The key is the plugin's. It is hashed, so it is only ever an identity and never text.
+      all.push({ on: 'plugin', key: `plugin:${name}:${source.id}:${shortKey(String(fact?.key))}`, only: source.id, fields: 'intent' in made ? fact.fields as Record<string, string | number> : {}, ...made });
+    }
+  }
+
+  for (const t of all) {
+    const covering = config.sources.filter((s) => s.on === t.on && (t.only === undefined || s.id === t.only));
     const record = (o: Omit<OriginationRecord, 'kind' | 'repo' | 'trigger_key' | 'trigger' | 'at'>) =>
       ledger.writeOrigination({ repo: host.repo, trigger_key: t.key, trigger: t.fields, at: now.toISOString(), ...o });
     const proposeOnce = async (source: string | null, why: string): Promise<void> => {
@@ -286,7 +324,8 @@ export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> 
     };
 
     // A field that is not what its kind should look like is not a fact the factory acts on.
-    if (!validFields(t.fields)) { events.push({ source: null, trigger: t.key.slice(0, 80), action: 'skipped', detail: 'a field of the trigger did not match the pattern for its kind' }); continue; }
+    if (t.invalid !== undefined) { events.push({ source: t.only ?? null, trigger: t.key.slice(0, 80), action: 'skipped', detail: `a fact from the source "${t.only}" was not used: ${t.invalid}` }); continue; }
+    if (t.intent === undefined && !validFields(t.fields)) { events.push({ source: null, trigger: t.key.slice(0, 80), action: 'skipped', detail: 'a field of the trigger did not match the pattern for its kind' }); continue; }
     // "...or when no source covers the trigger."
     // A gap a plugin could fill is always put to a person, whether or not a source may also draft the plugin:
     // which plugins are loaded is theirs to decide, and one that fills the gap may exist already.

@@ -54,6 +54,7 @@
           "plugins/delivery-adapters",
           "plugins/signal-kinds",
           "plugins/runners-and-reviewers",
+          "plugins/source-kinds",
           "plugins/proposed-by-the-factory",
           "plugins/list"
         ]
