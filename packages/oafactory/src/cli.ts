@@ -420,8 +420,11 @@ const commands: Record<string, (args: string[], flags: Flags) => Promise<number>
     const host = await hostFor(flags, 'ORIGINATOR');
     const { ledger } = stores(flags);
     const every = Number(flags.every ?? 0);
+    // Loaded to learn which names they provide. The Originator calls nothing a plugin provides, but loading a
+    // package runs its top-level code in this process, as it does in the Watcher.
+    const registry = await plugins(flags);
     for (;;) {
-      const events = await originate({ host, ledger });
+      const events = await originate({ host, ledger, plugins: registry });
       // The origination is in the Ledger before the file is written, so a trigger is never raised twice.
       const saved = new Map<string, string>();
       for (const e of events) if (e.work_order) saved.set(e.work_order.id, await saveWorkOrder(workOrderDir(host.repo), e.work_order));

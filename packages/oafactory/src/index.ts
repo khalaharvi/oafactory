@@ -30,6 +30,7 @@ export * from './delivery/fake.js';
 export * from './plugins.js';
 export * from './delivery/npm.js';
 export * from './originate.js';
+export * from './plugin-gaps.js';
 export * from './pause.js';
 export * from './drill.js';
 export * from './report.js';

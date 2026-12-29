@@ -4,6 +4,8 @@ import type { Host } from './host/types.js';
 import type { AuthorizationRecord, Ledger, OriginationRecord, ReceiptRecord, Stored } from './ledger.js';
 import { matchesPattern } from './paths.js';
 import { pauseState } from './pause.js';
+import { pluginGapIntent, pluginGapTriggers } from './plugin-gaps.js';
+import type { PluginRegistry } from './plugins.js';
 import type { ReceiptPredicate } from './receipt.js';
 import type { WorkOrder } from './types.js';
 
@@ -131,6 +133,12 @@ const PATTERNS: Record<string, RegExp> = {
   check: /^[A-Za-z0-9][A-Za-z0-9 ._\/()+:-]{0,99}$/,
   commit: /^[0-9a-f]{7,64}$/,
   receipt: /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/,
+  gap: /^(missing|not_delivered|no_data|rollback_refused)$/,
+  kind: /^(delivery|signals|runners|reviewers)$/,
+  // Names and ids from the config. They are put in a work order's intent, so they may hold nothing but a name.
+  name: /^[A-Za-z0-9][A-Za-z0-9._:@\/-]{0,79}$/,
+  environment: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
+  signal: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
 };
 /** "Each field MUST be checked against a pattern for its kind." A field that does not match makes the trigger unusable. */
 export function validFields(fields: Record<string, string | number>): boolean {
@@ -148,11 +156,12 @@ export function intentFor(t: Trigger): string {
     case 'check_failed': return `Fix the failing check "${f.check}"\n\nThe required check "${f.check}" failed on the default branch at commit ${f.commit}. Find the cause by running the project's checks, and fix it. Do not edit, skip or delete an existing test to make the check pass.`;
     case 'check_flaky': return `Make the check "${f.check}" reliable\n\nThe required check "${f.check}" has failed and then passed on rerun ${f.count} times. Find what makes it unreliable and fix that. Do not skip the test or add a retry around it.`;
     case 'revert_followup': return `Redo change #${f.change} so that it passes\n\nChange #${f.change} (receipt ${f.receipt}) was merged and then reverted. Make the change again in a way that does not fail, and add a test that would have caught the failure.`;
+    case 'plugin_gap': return pluginGapIntent(f);
     case 'rollback_followup': return `Redo change #${f.change} so that it can be delivered\n\nChange #${f.change} (receipt ${f.receipt}) was merged, delivered and rolled back. Make the change again in a way that stays healthy when delivered, and add a test that would have caught the failure.`;
   }
 }
 
-async function triggers(host: Host, ledger: Ledger, config: FactoryConfig): Promise<Trigger[]> {
+async function triggers(host: Host, ledger: Ledger, config: FactoryConfig, plugins?: PluginRegistry): Promise<Trigger[]> {
   const out: Trigger[] = [];
   const branch = await host.defaultBranch();
   const head = (await host.getCommit(branch)).sha;
@@ -186,6 +195,7 @@ async function triggers(host: Host, ledger: Ledger, config: FactoryConfig): Prom
     }
     out.push(t);
   }
+  out.push(...pluginGapTriggers(config, ledger, host.repo, plugins));
   return out;
 }
 
@@ -196,6 +206,8 @@ export interface OriginateDeps {
   host: Host;
   ledger: Ledger;
   now?: () => Date;
+  /** What this process loaded. Needed to tell that the config names something nothing provides. */
+  plugins?: PluginRegistry;
 }
 
 export interface OriginateEvent {
@@ -253,7 +265,7 @@ export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> 
   const done = new Set(ledger.originations(host.repo).map((o) => `${o.record.source ?? '-'}#${o.record.trigger_key}`));
   const raisedToday = () => ledger.originations(host.repo).filter((o) => o.record.action === 'raised' && now.getTime() - Date.parse(o.record.at) < DAY);
 
-  for (const t of await triggers(host, ledger, config)) {
+  for (const t of await triggers(host, ledger, config, deps.plugins)) {
     const covering = config.sources.filter((s) => s.on === t.on);
     const record = (o: Omit<OriginationRecord, 'kind' | 'repo' | 'trigger_key' | 'trigger' | 'at'>) =>
       ledger.writeOrigination({ repo: host.repo, trigger_key: t.key, trigger: t.fields, at: now.toISOString(), ...o });
@@ -276,7 +288,10 @@ export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> 
     // A field that is not what its kind should look like is not a fact the factory acts on.
     if (!validFields(t.fields)) { events.push({ source: null, trigger: t.key.slice(0, 80), action: 'skipped', detail: 'a field of the trigger did not match the pattern for its kind' }); continue; }
     // "...or when no source covers the trigger."
-    if (!covering.length) { await proposeOnce(null, `no source is configured for ${t.on}`); continue; }
+    // A gap a plugin could fill is always put to a person, whether or not a source may also draft the plugin:
+    // which plugins are loaded is theirs to decide, and one that fills the gap may exist already.
+    if (t.on === 'plugin_gap') { await proposeOnce(null, PLUGIN_GAP_WHY); if (!covering.length) continue; }
+    else if (!covering.length) { await proposeOnce(null, `no source is configured for ${t.on}`); continue; }
     if (t.proposeBecause) { await proposeOnce(covering[0]!.id, t.proposeBecause); continue; }
 
     for (const source of covering) {
@@ -320,6 +335,8 @@ function inFlight(ledger: Ledger, repo: string, sourceId: string, check: string,
   return ledger.originations(repo).some((o) => o.record.source === sourceId && o.record.action === 'raised' && o.record.trigger.check === check
     && !finished.has(o.record.work_order ?? '') && now.getTime() - Date.parse(o.record.at) < IN_FLIGHT_DAYS * DAY);
 }
+
+const PLUGIN_GAP_WHY = 'a person chooses which plugins are loaded, and a plugin that fills this gap may already be in the plugin list (docs/plugins/list.mdx). If a `plugin_gap` source is authorized, the factory also drafts one as an ordinary change; loading it is still a person\'s step';
 
 /** The factory applies its own label, and never the one that turns an issue into work. */
 function proposalLabels(): string[] {
