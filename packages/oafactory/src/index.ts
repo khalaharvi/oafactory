@@ -29,3 +29,6 @@ export * from './delivery/index.js';
 export * from './delivery/fake.js';
 export * from './plugins.js';
 export * from './originate.js';
+export * from './pause.js';
+export * from './drill.js';
+export * from './report.js';

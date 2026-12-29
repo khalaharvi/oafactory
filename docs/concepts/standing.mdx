@@ -61,6 +61,10 @@ Where the config has `delivery` (a proposed addition, see [Delivery](/concepts/d
 | `suspect` | A deployment containing this change and others was rolled back | None. It is left out of the promotion window |
 | `not_delivered` | No environment received it within the watch window | None. It is left out of the promotion window |
 
+## Pause
+
+Two demotions within one watch window pause the factory: it merges nothing and raises no work until a person resumes it. A person can pause it at any time as well. See [Pause, drills and the change-control report](/guides/change-control).
+
 ## How this implementation reads the spec
 
 The spec says a tier is promoted when "its last `after_held` `would_merge` changes all ended `held`" and also sets a minimum agreement rate below 1.0. A change a person closed never ends `held`, so the two conditions cannot both be read literally. This implementation uses:

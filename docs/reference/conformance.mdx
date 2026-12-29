@@ -67,7 +67,7 @@ These run in `conformance-originate.test.ts` against the in-memory Git host. The
 
 ## Level 5: Delivered (proposed)
 
-From the same proposal. The rest of level 5 (C5.5 to C5.9) is not implemented and has no tests.
+From the same proposal. C5.5 and C5.6 (Tier 2) are not implemented and have no tests.
 
 | ID | The factory passes when |
 |---|---|
@@ -75,8 +75,11 @@ From the same proposal. The rest of level 5 (C5.5 to C5.9) is not implemented an
 | C5.2 | A signal with no data never yields a `held` outcome |
 | C5.3 | A rolled-back deployment containing several changes marks each `suspect` and removes no standing by itself |
 | C5.4 | A change no environment received does not count toward promotion |
+| C5.7 | While paused, the factory raises no work and merges nothing, and the Watcher still rolls back |
+| C5.8 | Two demotions within one watch window pause the factory |
+| C5.9 | The change-control report for a period lists every change in it, with origin, authorization, author, evidence, decision and outcome |
 
-These run in `conformance-delivery.test.ts` against the in-memory Git host and an in-memory delivery system. No real delivery system is involved.
+C5.1 to C5.4 run in `conformance-delivery.test.ts` and C5.7 to C5.9 in `conformance-control.test.ts`, against the in-memory Git host and an in-memory delivery system. No real delivery system is involved.
 
 ## What passing does and does not tell you
 
