@@ -171,8 +171,11 @@ async function triggers(host: Host, ledger: Ledger, config: FactoryConfig): Prom
       if (n % 3 === 0) out.push({ on: 'check_flaky', key: `check_flaky:${name}:${n}`, fields: { check: name, count: n } });
     }
     const undone = o.record.result === 'reverted' ? 'revert_followup' : o.record.result === 'rolled_back' ? 'rollback_followup' : null;
-    if (!undone || o.record.merged_by !== 'factory' || o.record.change === null) continue;
+    if (!undone || o.record.change === null) continue;
     const p = receipts.get(o.record.receipt_id);
+    // The Gate never merges Tier 3, so a Tier 3 change that was undone was merged by a person. Redoing it is still
+    // "work that needs a protected path", and so a proposal. Below Tier 3, a person's merge is theirs to redo.
+    if (o.record.merged_by !== 'factory' && p?.tier.value !== 3) continue;
     const t: Trigger = { on: undone, key: `${undone}:${o.record.receipt_id}`, fields: { change: o.record.change, receipt: o.record.receipt_id } };
     // C4.5: work that needs a protected path produces a proposal, not a work order.
     if (p?.tier.value === 3) { t.proposeBecause = 'the change that was undone touched a protected path, so redoing it needs a person'; t.protected = true; }
@@ -223,8 +226,18 @@ export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> 
   // C4.7: "A source MUST stop, and its authorization MUST lapse, when a change it raised is reverted or rolled back."
   const outcomes = new Map(ledger.outcomes(host.repo).map((o) => [o.record.receipt_id, o]));
   for (const source of config.sources) {
-    const auth = current(ledger, config, host.repo, source, now).record;
-    if (!auth) continue;
+    const state = current(ledger, config, host.repo, source, now);
+    const auth = state.record;
+    if (!auth) {
+      // "An authorization MUST lapse when the source's entry in the config changes, and after `review_days`." The lapse
+      // is written down when it is seen, so that changing the entry back does not bring the authorization back.
+      const last = ledger.authorizations(host.repo).filter((a) => a.record.source === source.id).at(-1);
+      if (last?.record.action === 'authorize') {
+        ledger.writeAuthorization({ repo: host.repo, source: source.id, action: 'lapse', by: 'factory', config_commit: head, entry: entryFingerprint(source), reason: state.reason!, at: now.toISOString() });
+        events.push({ source: source.id, trigger: 'authorization', action: 'lapsed', detail: `source stopped: ${state.reason}. A person must authorize it again.` });
+      }
+      continue;
+    }
     const undone = receiptsOf(ledger, host.repo, source.id).map((r) => outcomes.get(r.record.statement.predicate.id))
       .find((o) => o && (o.record.result === 'reverted' || o.record.result === 'rolled_back') && o.seq > auth.seq);
     if (!undone) continue;
@@ -242,13 +255,16 @@ export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> 
       ledger.writeOrigination({ repo: host.repo, trigger_key: t.key, trigger: t.fields, at: now.toISOString(), ...o });
     const proposeOnce = async (source: string | null, why: string): Promise<void> => {
       if (done.has(`${source ?? '-'}#${t.key}`)) return;
+      // A check that stays red fails again at every new commit. That is one thing to tell a person, not one per commit.
+      if (t.on === 'check_failed' && ledger.originations(host.repo).some((o) => o.record.action === 'proposed' && o.record.source === source
+        && o.record.trigger.check === t.fields.check && now.getTime() - Date.parse(o.record.at) < IN_FLIGHT_DAYS * DAY)) return;
       if (t.protected) {
-        const week = ledger.originations(host.repo).filter((o) => o.record.action === 'proposed' && o.record.reason?.includes('protected path') && now.getTime() - Date.parse(o.record.at) < 7 * DAY).length;
+        const week = ledger.originations(host.repo).filter((o) => o.record.action === 'proposed' && o.record.protected === true && now.getTime() - Date.parse(o.record.at) < 7 * DAY).length;
         // "MUST NOT raise or propose work against its own decision core more than a configured number of times per week."
         if (week >= config.autonomy.self_raised.protected_proposals_per_week) { events.push({ source, trigger: t.key, action: 'skipped', detail: `not proposed: ${week} proposals about protected paths this week already (limit ${config.autonomy.self_raised.protected_proposals_per_week})` }); return; }
       }
       const issue = host.openIssue ? await host.openIssue({ title: `Proposal: ${intentFor(t).split('\n')[0]}`, body: proposalBody(t, why), labels: proposalLabels() }) : null;
-      record({ source, action: 'proposed', issue, reason: why });
+      record({ source, action: 'proposed', issue, reason: why, ...(t.protected ? { protected: true } : {}) });
       done.add(`${source ?? '-'}#${t.key}`);
       events.push({ source, trigger: t.key, action: 'proposed', detail: `${why}${issue ? `; opened proposal #${issue}` : '; the host cannot open issues, so it is recorded only'}`, issue });
     };
@@ -262,7 +278,7 @@ export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> 
     for (const source of covering) {
       if (done.has(`${source.id}#${t.key}`)) continue;
       // A check that is still failing a commit later is the same work, not new work: wait for the first attempt to finish.
-      if (t.on === 'check_failed' && inFlight(ledger, host.repo, source.id, String(t.fields.check))) { events.push({ source: source.id, trigger: t.key, action: 'skipped', detail: `a work order for the check "${t.fields.check}" is already open` }); continue; }                                  // "the same trigger already has a work order"
+      if (t.on === 'check_failed' && inFlight(ledger, host.repo, source.id, String(t.fields.check), now)) { events.push({ source: source.id, trigger: t.key, action: 'skipped', detail: `a work order for the check "${t.fields.check}" is already open` }); continue; }                                  // "the same trigger already has a work order"
       const auth = current(ledger, config, host.repo, source, now);
       // C4.1: a source with no current authorization raises nothing.
       if (!auth.record) { events.push({ source: source.id, trigger: t.key, action: 'skipped', detail: `source "${source.id}" raises nothing: ${auth.reason}` }); continue; }
@@ -289,9 +305,16 @@ export async function originate(deps: OriginateDeps): Promise<OriginateEvent[]> 
   return events;
 }
 
-function inFlight(ledger: Ledger, repo: string, sourceId: string, check: string): boolean {
+/**
+ * A work order that was raised and never run leaves no receipt. After this many days it no longer counts as open, so
+ * one lost work order cannot stop a source from ever raising work for that check again.
+ */
+const IN_FLIGHT_DAYS = 7;
+
+function inFlight(ledger: Ledger, repo: string, sourceId: string, check: string, now: Date): boolean {
   const finished = new Set(ledger.receipts(repo).map((r) => r.record.statement.predicate.work_order));
-  return ledger.originations(repo).some((o) => o.record.source === sourceId && o.record.action === 'raised' && o.record.trigger.check === check && !finished.has(o.record.work_order ?? ''));
+  return ledger.originations(repo).some((o) => o.record.source === sourceId && o.record.action === 'raised' && o.record.trigger.check === check
+    && !finished.has(o.record.work_order ?? '') && now.getTime() - Date.parse(o.record.at) < IN_FLIGHT_DAYS * DAY);
 }
 
 /** The factory applies its own label, and never the one that turns an issue into work. */

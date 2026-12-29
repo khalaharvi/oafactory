@@ -106,6 +106,8 @@ export interface OriginationRecord {
   work_order?: string;
   issue?: number | null;
   reason?: string;
+  /** True on a proposal about a protected path. The weekly limit on those is counted from this, not from wording. */
+  protected?: boolean;
   at: string;
 }
 export type LedgerRecord = ReceiptRecord | OutcomeRecord | StandingRecord | DeploymentRecord | AuthorizationRecord | OriginationRecord;

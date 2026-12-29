@@ -115,7 +115,12 @@ describe('Level 4: Self-directed', () => {
     authorize(r, 'fix-checks');
     r.host.advance(31 * DAY);
     breakMain(r, 'a');
-    expect((await run(r))[0]).toMatchObject({ action: 'skipped', detail: expect.stringMatching(/older than 30 days/) });
+    const late = await run(r);
+    // The lapse is written to the Ledger when it is seen, and nothing is raised.
+    expect(late.find((e) => e.action === 'lapsed')).toMatchObject({ source: 'fix-checks', detail: expect.stringMatching(/older than 30 days/) });
+    expect(late.find((e) => e.action === 'skipped')).toMatchObject({ detail: expect.stringMatching(/older than 30 days/) });
+    expect(raised(late)).toEqual([]);
+    expect(r.ledger.authorizations().at(-1)!.record).toMatchObject({ action: 'lapse', by: 'factory' });
     authorize(r, 'fix-checks');
     revokeSource(r.ledger, cfg(), r.host.repo, 'fix-checks', 'dana', r.host.head('main'), r.host.now());
     expect((await run(r))[0]).toMatchObject({ action: 'skipped', detail: expect.stringMatching(/dana revoked it/) });
@@ -141,7 +146,8 @@ describe('Level 4: Self-directed', () => {
     breakMain(r, 'a');
     const events = await run(r);
     expect(raised(events)).toEqual([]);
-    expect(events[0]).toMatchObject({ source: 'fix-checks', action: 'skipped', detail: expect.stringMatching(/config entry changed since it was authorized/) });
+    expect(events.find((e) => e.action === 'lapsed')).toMatchObject({ source: 'fix-checks', detail: expect.stringMatching(/config entry changed since it was authorized/) });
+    expect(events.find((e) => e.action === 'skipped')).toMatchObject({ source: 'fix-checks', detail: expect.stringMatching(/config entry changed since it was authorized/) });
     // Raising its limits lapses it too; an edit elsewhere in the config does not.
     expect(entryFingerprint(cfg(WITH.replace('per_day: 2, usd_per_week: 5 }\n    review_days', 'per_day: 9, usd_per_week: 5 }\n    review_days')).sources[0]!)).not.toBe(entryFingerprint(cfg().sources[0]!));
     expect(entryFingerprint(cfg(WITH.replace('audit_rate: 0.10', 'audit_rate: 0.50')).sources[0]!)).toBe(entryFingerprint(cfg().sources[0]!));
@@ -390,6 +396,82 @@ describe('Level 4: Self-directed', () => {
     expect(() => cfg(WITH + SOURCES.split('\n').slice(1).join('\n'))).toThrow(ConfigError);
     expect(() => cfg(WITH.replace('on: check_failed', 'on: issue_comment'))).toThrow(ConfigError);
     expect(() => cfg(WITH.replace('limits: { per_day: 2, usd_per_week: 5 }\n    review_days: 30', 'review_days: 30'))).toThrow(ConfigError);
+  });
+
+  it('C4.2b changing a source\'s entry and changing it back does not bring the authorization back', async () => {
+    const r = rig({ config: WITH });
+    authorize(r, 'fix-checks');
+    const wider = WITH.replace('scope: { paths: ["src/", "tests/"] }\n    budget', 'scope: { paths: ["src/", "tests/", "docs/"] }\n    budget');
+    r.host.push('main', { '.oafactory/factory.yaml': wider }, 'widen the source');
+    expect((await run(r)).filter((e) => e.action === 'lapsed').length).toBe(1);
+    // The entry goes back to exactly what the person authorized. The fingerprint matches again; the authorization does not return.
+    r.host.push('main', { '.oafactory/factory.yaml': WITH }, 'narrow it again');
+    breakMain(r, 'a');
+    const events = await run(r);
+    expect(raised(events)).toEqual([]);
+    expect(events.find((e) => e.action === 'skipped')).toMatchObject({ detail: expect.stringMatching(/authorization lapsed: its config entry changed/) });
+    // The lapse is written once, not at every pass.
+    expect(r.ledger.authorizations().filter((a) => a.record.action === 'lapse').length).toBe(1);
+    authorize(r, 'fix-checks');
+    expect(raised(await run(r)).length).toBe(1);
+  });
+
+  it('C4.5d a Tier 3 change a person merged and then reverted produces a proposal, and a lower-tier one of theirs produces nothing', async () => {
+    const r = rig({ config: WITH });
+    authorize(r, 'redo');
+    // What really happens to Tier 3: the Gate escalates, a person merges, and the change is reverted.
+    const p = changeFor(r, { apiVersion: 'oafactory/v1alpha1', kind: 'WorkOrder', id: 'wo-installer', requested_by: 'krishna', intent: 'Change the installer.', scope: { paths: ['install/'] } }, { 'install/run.sh': 'echo hi\n' });
+    const receipt = (await gate(r.deps, p.change.number))!.statement.predicate;
+    expect(receipt).toMatchObject({ tier: { value: 3 }, decision: { value: 'escalate' } });
+    r.ledger.writeOutcome({ repo: r.host.repo, receipt_id: receipt.id, change: p.change.number, tier: 3, merged_by: 'person', human: 'agree', result: 'reverted', flaky: [], at: r.host.now().toISOString() });
+    const q = changeFor(r, { apiVersion: 'oafactory/v1alpha1', kind: 'WorkOrder', id: 'wo-src', requested_by: 'krishna', intent: 'Change a source file.', scope: { paths: ['src/'] } }, { 'src/b.py': 'y = 2\n' });
+    const lower = (await gate(r.deps, q.change.number))!.statement.predicate;
+    expect(lower.tier.value).toBeLessThan(3);
+    r.ledger.writeOutcome({ repo: r.host.repo, receipt_id: lower.id, change: q.change.number, tier: lower.tier.value, merged_by: 'person', human: 'agree', result: 'reverted', flaky: [], at: r.host.now().toISOString() });
+
+    const events = await run(r);
+    expect(raised(events)).toEqual([]);
+    expect(proposed(events)).toEqual([expect.objectContaining({ source: 'redo', trigger: `revert_followup:${receipt.id}`, detail: expect.stringMatching(/touched a protected path/) })]);
+    expect(r.ledger.originations().map((o) => o.record)).toEqual([expect.objectContaining({ action: 'proposed', protected: true })]);
+  });
+
+  it('C4.5e the weekly limit on protected-path proposals holds when no source covers the trigger', async () => {
+    const text = CONFIG + SOURCES.split('  - id: redo')[0];
+    const r = rig({ config: text });
+    for (const n of [1, 2]) undoneTier3(r, `wo-t3-${n}`);
+    const events = await run(r);
+    expect(proposed(events).length).toBe(1);
+    expect(proposed(events)[0]).toMatchObject({ source: null });
+    expect(events.filter((e) => e.action === 'skipped').length).toBe(1);
+    expect(r.host.opened.length).toBe(1);
+  });
+
+  it('C4.6d a check that stays red with no source to fix it is proposed once, not at every commit', async () => {
+    const text = CONFIG + 'sources:\n' + '  - id: redo' + SOURCES.split('  - id: redo')[1];
+    const r = rig({ config: text });
+    for (const name of ['a', 'b', 'c']) { breakMain(r, name); await run(r); }
+    expect(r.host.opened.length).toBe(1);
+    expect(r.ledger.originations().length).toBe(1);
+    // Still red a week later: a person is told again, once.
+    r.host.advance(8 * DAY);
+    breakMain(r, 'd');
+    await run(r);
+    breakMain(r, 'e');
+    await run(r);
+    expect(r.host.opened.length).toBe(2);
+  });
+
+  it('C4.6e a work order that was raised and never run stops blocking its check after a week', async () => {
+    const r = rig({ config: WITH });
+    authorize(r, 'fix-checks');
+    breakMain(r, 'a');
+    expect(raised(await run(r)).length).toBe(1);
+    // Nobody runs it, so no receipt is ever written.
+    breakMain(r, 'b');
+    expect(raised(await run(r))).toEqual([]);
+    r.host.advance(8 * DAY);
+    breakMain(r, 'c');
+    expect(raised(await run(r)).length).toBe(1);
   });
 });
 

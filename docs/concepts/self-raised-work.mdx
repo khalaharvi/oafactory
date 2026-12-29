@@ -78,7 +78,7 @@ A source raises nothing unless its authorization is current. It stops being curr
 - a change the source raised is reverted or rolled back. The factory records this itself and the source stops
 - the source's scope overlaps a protected path, for example because `protected` grew
 
-In each case a person authorizes it again, or it stays stopped. A source whose scope includes a protected path cannot be authorized at all.
+In each case a person authorizes it again, or it stays stopped. The Originator writes the lapse to the Ledger when it sees it, so changing the config entry back to what was authorized does not bring the authorization back. A source whose scope includes a protected path cannot be authorized at all.
 
 ## Limits
 
@@ -89,7 +89,7 @@ In each case a person authorizes it again, or it stays stopped. A source whose s
 | Work orders per day, all sources together | `autonomy.self_raised.per_day` | 5 |
 | Proposals about protected paths per week | `autonomy.self_raised.protected_proposals_per_week` | 1 |
 
-A trigger is acted on once. A check that is still failing on a later commit, while the first work order for it has no receipt yet, raises nothing new. A source at a limit raises nothing and opens a proposal saying which limit stopped it.
+A trigger is acted on once. A check that is still failing on a later commit, while the first work order for it has no receipt yet, raises nothing new. A work order that is raised and never run leaves no receipt, so after 7 days it stops counting as open. A source at a limit raises nothing and opens a proposal saying which limit stopped it. A check that stays red is proposed once a week at most, not once per commit.
 
 ## Proposals
 
