@@ -344,6 +344,67 @@ describe('Level 5: Delivered, control', () => {
     await watch({ ...r, gate: r.deps });
     expect(drillStatus(r.ledger, cfg(FULL), r.host.repo, r.host.now())[0]).toMatchObject({ how: 'rollback', current: true });
   });
+
+  it('C5.8c two factory-merged changes undone in one window pause the factory, though the first left no standing for the second to remove', async () => {
+    const config = few(earned());
+    const r = rig({ config });
+    await earn(r, 0, config);
+    // Both are merged while the factory has standing. Then both are reverted. The Watcher reads the simulated clock, so the second change is still being watched.
+    const one = await gate(r.deps, docChange(r, 'first').change.number);
+    const two = await gate(r.deps, docChange(r, 'second').change.number);
+    expect([one.merged, two.merged]).toEqual([true, true]);
+    r.host.humanRevert(one.mergeSha!);
+    await watch({ ...r, now: () => r.host.now() });
+    expect(hasStanding(r.ledger, r.host.repo, 0)).toBe(false);
+    expect(pauseState(r.ledger, cfg(config), r.host.repo).paused).toBe(false);
+    r.host.humanRevert(two.mergeSha!);
+    await watch({ ...r, now: () => r.host.now() });
+    // The second revert wrote no standing record: there was nothing left to remove. It is still the second demotion.
+    expect(new Set(r.ledger.standings().filter((s) => !s.record.standing).map((s) => s.record.reason)).size).toBe(1);
+    expect(pauseState(r.ledger, cfg(config), r.host.repo)).toMatchObject({ paused: true, why: expect.stringMatching(/2 demotions within 168 hours/) });
+  });
+
+  it('C5.8d demotions at two tiers for the same stated reason are two demotions, and a change a person merged is none', () => {
+    const config = few(earned());
+    const r = rig({ config });
+    const at = r.host.now();
+    const why = 'demoted: audit agreement 0.94 fell below 0.95';
+    r.ledger.writeStanding({ repo: r.host.repo, tier: 0, standing: false, reason: why, at: at.toISOString() });
+    // A change a person merged and then reverted removes no standing and is not a demotion.
+    r.ledger.writeOutcome({ repo: r.host.repo, receipt_id: 'r-person', change: 9, tier: 0, merged_by: 'person', human: 'agree', result: 'reverted', flaky: [], at: at.toISOString() });
+    expect(autoPause(r.ledger, cfg(config), r.host.repo, at)).toBeNull();
+    r.ledger.writeStanding({ repo: r.host.repo, tier: 1, standing: false, reason: why, at: at.toISOString() });
+    expect(autoPause(r.ledger, cfg(config), r.host.repo, at)).not.toBeNull();
+  });
+
+  it('C5.9c the report lists work the factory raised or proposed, and a change from before the period that was undone in it', async () => {
+    const r = drig(FULL);
+    await earn(r, 0, FULL);
+    const before = await gate(r.deps, docChange(r, 'before').change.number);
+    expect(before.merged).toBe(true);
+    r.host.advance(1);
+    const start = r.host.now();
+    authorizeSource(r.ledger, cfg(FULL), r.host.repo, 'fix-checks', 'krishna', r.host.head('main'), r.host.now());
+    const sha = r.host.push('main', { 'src/a.py': 'x = 1\n' });
+    r.host.setCheck(sha, 'test', 'failure');
+    const wo = (await originate({ host: r.host, ledger: r.ledger, now: r.now })).find((e) => e.work_order)!.work_order!;
+    // The change merged before the period is reverted inside it.
+    r.host.humanRevert(before.mergeSha!);
+    await watch({ ...r, gate: r.deps, now: r.now });
+    const end = new Date(r.host.now().getTime() + 1);
+
+    const report = changeControlReport(r.ledger, r.host.repo, { from: start, to: end }, end);
+    expect(report.changes.map((c) => c.receipt)).not.toContain(before.statement.predicate.id);
+    expect(report.events.earlier_changes).toEqual([expect.objectContaining({ receipt: before.statement.predicate.id, result: 'reverted', merged_by: 'factory' })]);
+    // The work order was raised and never run: it has no receipt, and the report still shows it.
+    expect(report.events.originations).toEqual([expect.objectContaining({ source: 'fix-checks', action: 'raised', work_order: wo.id })]);
+    const text = renderReport(report);
+    expect(text).toMatch(new RegExp(`source fix-checks raised work order ${wo.id}`));
+    expect(text).toMatch(/from before the period, ended reverted/);
+    // A period with none of either says so by leaving them out.
+    const quiet = changeControlReport(r.ledger, r.host.repo, { from: new Date(end.getTime() + 1000), to: new Date(end.getTime() + 2000) }, end);
+    expect([quiet.events.originations, quiet.events.earlier_changes]).toEqual([[], []]);
+  });
 });
 
 // The plain config has no delivery; say so once so a reader does not assume the helper covers it.

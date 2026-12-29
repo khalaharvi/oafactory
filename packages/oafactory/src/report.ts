@@ -1,4 +1,4 @@
-import type { AuthorizationRecord, DeploymentRecord, Ledger, OutcomeRecord, PauseRecord, StandingRecord } from './ledger.js';
+import type { AuthorizationRecord, DeploymentRecord, Ledger, OriginationRecord, OutcomeRecord, PauseRecord, StandingRecord } from './ledger.js';
 import type { ReceiptPredicate } from './receipt.js';
 
 /** One change and its control record (spec v0.2 section 11). Every field comes from the Ledger. */
@@ -44,6 +44,10 @@ export interface ChangeControlReport {
     authorizations: Array<Pick<AuthorizationRecord, 'source' | 'action' | 'by' | 'config_commit' | 'reason' | 'at'> & { record: string }>;
     pauses: Array<Pick<PauseRecord, 'action' | 'by' | 'reason' | 'at'>>;
     drills: Array<Pick<DeploymentRecord, 'environment' | 'deployment' | 'event' | 'by' | 'to' | 'note' | 'at'>>;
+    /** Work the factory raised or proposed itself, whether or not it was ever run. */
+    originations: Array<Pick<OriginationRecord, 'source' | 'action' | 'trigger_key' | 'work_order' | 'issue' | 'reason' | 'at'>>;
+    /** Outcomes written in the period for changes whose receipt is before it, so that a later revert is not lost between two reports. */
+    earlier_changes: Array<{ receipt: string; change: number | null; result: string; merged_by: string | null; at: string }>;
   };
   /** Stated once, as the spec does. Not a claim that any control is met. */
   separation_of_duties: string[];
@@ -88,6 +92,7 @@ export function changeControlReport(ledger: Ledger, repo: string, period: { from
     };
   });
 
+  const listed = new Set(changes.map((c) => c.receipt));
   return {
     repo, period: { from: period.from.toISOString(), to: period.to.toISOString() }, generated_at: now.toISOString(),
     population: changes.length,
@@ -105,6 +110,8 @@ export function changeControlReport(ledger: Ledger, repo: string, period: { from
       authorizations: ledger.authorizations(repo).filter((a) => inPeriod(a.record.at)).map(({ id, record: a }) => ({ record: id, source: a.source, action: a.action, by: a.by, config_commit: a.config_commit, ...(a.reason ? { reason: a.reason } : {}), at: a.at })),
       pauses: ledger.pauses(repo).filter((x) => inPeriod(x.record.at)).map(({ record: x }) => ({ action: x.action, by: x.by, reason: x.reason, at: x.at })),
       drills: deployments.filter((d) => (d.event === 'drill' || d.event === 'drill_failed') && inPeriod(d.at)).map((d) => ({ environment: d.environment, deployment: d.deployment, event: d.event, by: d.by, to: d.to, ...(d.note ? { note: d.note } : {}), at: d.at })),
+      originations: ledger.originations(repo).filter((o) => inPeriod(o.record.at)).map(({ record: o }) => ({ source: o.source, action: o.action, trigger_key: o.trigger_key, ...(o.work_order ? { work_order: o.work_order } : {}), ...(o.issue != null ? { issue: o.issue } : {}), ...(o.reason ? { reason: o.reason } : {}), at: o.at })),
+      earlier_changes: ledger.outcomes(repo).filter((o) => inPeriod(o.record.at) && !listed.has(o.record.receipt_id)).map(({ record: o }) => ({ receipt: o.receipt_id, change: o.change, result: o.result, merged_by: o.merged_by ?? null, at: o.at })),
     },
     separation_of_duties: SEPARATION_OF_DUTIES,
   };
@@ -159,7 +166,10 @@ export function renderReport(r: ChangeControlReport): string {
     ...ev.authorizations.map((a) => `  ${a.at.slice(0, 10)}  source ${a.source}: ${a.action} by ${a.by}${a.reason ? ` (${a.reason})` : ''}`),
     ...ev.pauses.map((p) => `  ${p.at.slice(0, 10)}  ${p.action} by ${p.by}: ${p.reason}`),
     ...ev.drills.map((d) => `  ${d.at.slice(0, 10)}  rollback drill in ${d.environment} by ${d.by}: ${d.event === 'drill' ? `worked, ${d.deployment} to ${d.to}` : `FAILED, ${d.note}`}`));
-  if (!ev.standing.length && !ev.authorizations.length && !ev.pauses.length && !ev.drills.length) lines.push('  none');
+  lines.push(
+    ...ev.originations.map((o) => `  ${o.at.slice(0, 10)}  ${o.source ? `source ${o.source}` : 'no source'} ${o.action === 'raised' ? `raised work order ${o.work_order}` : `proposed${o.issue != null ? ` in issue #${o.issue}` : ''}: ${o.reason ?? ''}`}`),
+    ...ev.earlier_changes.map((c) => `  ${c.at.slice(0, 10)}  ${c.change !== null ? `#${c.change}` : c.receipt}, from before the period, ended ${c.result} (receipt ${c.receipt})`));
+  if (!ev.standing.length && !ev.authorizations.length && !ev.pauses.length && !ev.drills.length && !ev.originations.length && !ev.earlier_changes.length) lines.push('  none');
   lines.push('', 'Separation of duties, as the factory is built', ...r.separation_of_duties.map((s) => `  - ${s}`),
     '', 'This report lists records. Whether they satisfy a control is for an auditor to decide.');
   return lines.join('\n');

@@ -45,8 +45,11 @@ export function resume(ledger: Ledger, config: FactoryConfig, repo: string, by: 
 
 /**
  * "Two demotions within one watch window pause the factory." A demotion is one
- * event that removed standing: a revert that takes standing from two tiers at
- * once is one demotion, not two. Returns the pause record's id when it pauses.
+ * event that removes standing: a revert that takes standing from two tiers at
+ * once is one demotion, not two. A second factory-merged change that is undone
+ * counts as well, though the first left no standing for it to remove: it is
+ * the second failure the rule is there to catch. Returns the pause record's id
+ * when it pauses.
  */
 export function autoPause(ledger: Ledger, config: FactoryConfig, repo: string, now: Date): string | null {
   const last = ledger.pauses(repo).at(-1);
@@ -54,9 +57,17 @@ export function autoPause(ledger: Ledger, config: FactoryConfig, repo: string, n
   const since = now.getTime() - config.watch.window_hours * 3_600_000;
   // Demotions a person has already answered by resuming do not pause the factory a second time.
   const after = last ? last.seq : -1;
-  const demotions = new Set(ledger.standings(repo)
-    .filter((s) => !s.record.standing && s.seq > after && Date.parse(s.record.at) >= since)
-    .map((s) => s.record.reason));
+  const fresh = (x: { seq: number; record: { at: string } }) => x.seq > after && Date.parse(x.record.at) >= since;
+  const demotions = new Set<string>();
+  for (const o of ledger.outcomes(repo)) {
+    if (fresh(o) && o.record.merged_by === 'factory' && (o.record.result === 'reverted' || o.record.result === 'rolled_back')) demotions.add(`change:${o.record.receipt_id}`);
+  }
+  for (const s of ledger.standings(repo)) {
+    if (s.record.standing || !fresh(s)) continue;
+    // A standing record written for an undone change names its receipt, and is the same event as that outcome.
+    const receipt = /\(receipt ([^)]+)\)/.exec(s.record.reason)?.[1];
+    demotions.add(receipt ? `change:${receipt}` : `tier ${s.record.tier}: ${s.record.reason}`);
+  }
   if (demotions.size < 2) return null;
   return ledger.writePause({ repo, action: 'pause', by: 'factory', reason: `${demotions.size} demotions within ${config.watch.window_hours} hours`, at: now.toISOString() });
 }

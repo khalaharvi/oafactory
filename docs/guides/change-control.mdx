@@ -35,7 +35,7 @@ There are two switches, and either one pauses the factory:
 
 ### Automatic pause
 
-Two demotions within one watch window pause the factory. A demotion is one event that removed standing: a revert that takes standing from two tiers at once counts as one. The pause is recorded as made by `factory`, and a person resumes it. Demotions from before a person's resume do not pause it again.
+Two demotions within one watch window pause the factory. A demotion is one event that removes standing: a revert that takes standing from two tiers at once counts as one. A second factory-merged change that is reverted or rolled back counts too, even though the first one left no standing for it to remove. The pause is recorded as made by `factory`, and a person resumes it. Demotions from before a person's resume do not pause it again.
 
 ## Rollback drill
 
@@ -78,7 +78,7 @@ It lists every receipt in the period, including runs that were abandoned and cha
 | What happened when it did not? | Rollbacks, refusals and proposals recorded against the change |
 | Did a person look at it? | Whether the decision was left to a person, whether it was picked for audit, and whether the person agreed |
 
-After the changes it lists the other records in the period: promotions and demotions, source authorizations, pauses and resumes, and rollback drills.
+After the changes it lists the other records in the period: promotions and demotions, source authorizations, pauses and resumes, rollback drills, and every work order or proposal the factory raised itself, including ones that were never run. A change whose receipt is before the period and whose outcome was written inside it is listed there as well, so a late revert is not lost between two reports.
 
 ### What the report is not
 
