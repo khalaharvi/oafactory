@@ -148,6 +148,13 @@ section > .section-lede + * { margin-top: 1.1rem; }
 .repo h3 { font: 600 1.05rem/1.3 var(--mono); letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .repo .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 16px; }
 .repo .note { font-size: 0.88rem; color: var(--muted); margin-top: 12px; }
+.repo .control { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.repo .control h4 { font-size: 0.82rem; font-weight: 600; color: var(--muted); margin: 0 0 8px; }
+.repo .control .events { list-style: none; margin: 10px 0 0; padding: 0; font-size: 0.86rem; color: var(--muted); }
+.repo .control .events li { padding: 2px 0; overflow-wrap: anywhere; }
+.repo .control .note { margin: 0 0 10px; }
+.repo .control .table-wrap + .note, .repo .control .events + .note { margin-top: 10px; }
+.repo .control td.record { white-space: normal; overflow-wrap: anywhere; min-width: 12rem; }
 
 /* status labels: dot and word, colour carries meaning, never colour alone */
 .tag { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; line-height: 1.4; padding: 2px 9px 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink); white-space: nowrap; }
@@ -306,6 +313,26 @@ export const DASHBOARD_JS = `'use strict';
         ? r.standing.map(function (t) { return tag('Tier ' + t + ' merges on its own', 'ok'); })
         : [tag('Shadow: a person merges everything', '')];
       if (r.watching) tags.push(tag(r.watching + (r.watching === 1 ? ' change waits' : ' changes wait') + ' on the Watcher', 'warn'));
+      var c = r.control || { paused: null, sources: [], originations: [], drills: [] };
+      // A paused factory merges nothing, whatever standing it has. That goes first.
+      if (c.paused) tags.unshift(tag('Paused: merges nothing, raises no work', 'stop'));
+      var control = [];
+      if (c.paused) control.push(el('p', { class: 'note', text: 'Paused by ' + c.paused.by + ' on ' + when(c.paused.at) + ': ' + c.paused.reason + '.' }));
+      if (c.sources.length) control.push(el('div', { class: 'table-wrap' }, [el('table', null, [
+        el('thead', null, [el('tr', null, [th('Source'), th('Last record'), th('Raised', 'num'), th('Proposed', 'num')])]),
+        el('tbody', null, c.sources.map(function (s) {
+          var what = s.action === 'authorize' ? 'authorized by ' + s.by : s.action === 'revoke' ? 'revoked by ' + s.by : 'lapsed';
+          return el('tr', null, [el('td', { text: s.source }), el('td', { class: 'record', text: what + ' on ' + when(s.at) + (s.reason ? ': ' + s.reason : '') }),
+            el('td', { class: 'num', text: String(s.raised) }), el('td', { class: 'num', text: String(s.proposed) })]);
+        }))])]));
+      if (c.originations.length) control.push(el('ul', { class: 'events' }, c.originations.map(function (o) {
+        var what = o.action === 'raised' ? 'raised work order ' + o.work_order : 'opened a proposal' + (o.issue != null ? ', issue #' + o.issue : '') + (o.reason ? ': ' + o.reason : '');
+        return el('li', { text: when(o.at) + '  ' + (o.source ? 'Source ' + o.source : 'The factory') + ' ' + what });
+      })));
+      if (c.drills.length) control.push(el('p', { class: 'note', text: 'Last rollback: ' + c.drills.map(function (d) {
+        var what = d.event === 'drill' ? 'drill worked' : d.event === 'drill_failed' ? 'drill failed' : d.event === 'rollback_requested' ? 'the Watcher rolled back' : 'rollback refused';
+        return d.environment + ', ' + what + ' on ' + when(d.at) + (d.by ? ' (' + d.by + ')' : '');
+      }).join('; ') + '.' }));
       var last = r.history.length ? r.history[r.history.length - 1] : null;
       box.append(el('article', { class: 'repo' }, [
         el('h3', { text: r.repo }),
@@ -314,8 +341,12 @@ export const DASHBOARD_JS = `'use strict';
           el('thead', null, [el('tr', null, [th('Tier'), th('Would merge', 'num'), th('Merged', 'num'), th('Held', 'num'), th('Reverted', 'num'), th('Agreement', 'num')])]),
           el('tbody', null, rows)])]),
         last ? el('p', { class: 'note', text: 'Tier ' + last.tier + (last.standing ? ' gained' : ' lost') + ' standing on ' + when(last.at) + ': ' + last.reason + '.' }) : null,
+        control.length ? el('div', { class: 'control' }, [el('h4', { text: 'Self-raised work and control' })].concat(control)) : null,
         el('div', { class: 'cmds', 'aria-label': 'Commands to run in a checkout of ' + r.repo }, [
-          cmd('oafactory standing', 'promotion progress'), cmd('oafactory watch', 'settle merged changes')]),
+          cmd('oafactory standing', 'promotion progress'), cmd('oafactory watch', 'settle merged changes')]
+          .concat(c.paused ? [cmd('oafactory resume --confirm <name>', 'lift the pause')] : [])
+          .concat(c.sources.length ? [cmd('oafactory sources', 'which sources may raise work now')] : [])
+          .concat(c.drills.length ? [cmd('oafactory drill', 'whether each rollback is recent enough')] : [])),
       ]));
     });
   }
