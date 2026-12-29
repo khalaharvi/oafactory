@@ -13,7 +13,7 @@ Each gap is a fact the Originator reads for itself: from the config on the defau
 
 | Gap | The factory sees | Proposal |
 |---|---|---|
-| A missing name | The config names a delivery adapter, signal kind, runner or reviewer that is not built in and that no loaded plugin provides | Write a plugin that provides it |
+| A missing name | The config names a delivery adapter, signal kind, runner, reviewer or source kind that is not built in and that no loaded plugin provides | Write a plugin that provides it |
 | Changes never seen delivered | The last 3 merged changes in a row ended as `not_delivered` in an environment | Write a delivery adapter that can see deployments there |
 | A signal with no data | A signal had no reading for its whole window for the last 2 changes in a row | Write a signal kind that can read it |
 | Rollbacks refused | The last 2 rollbacks of an environment, drills included, were refused or failed, with none working in between | Write a delivery adapter whose rollback works there |

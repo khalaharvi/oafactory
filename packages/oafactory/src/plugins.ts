@@ -24,6 +24,48 @@ export interface SignalKind {
   judge(signal: Signal, reading: SignalReading): Health;
 }
 
+/** One fact a source kind read: a key that names it, so it is acted on once, and the fields its intent uses. */
+export interface SourceFact { key: string; fields: Record<string, string | number> }
+
+/**
+ * A kind of source a config can name in `sources[].use`: something the factory
+ * may raise work from. The wording of the work order is fixed here, in the
+ * plugin, and never comes from what `read` returns. `read` returns only named
+ * fields, and the factory checks each against the pattern declared for it and
+ * against its own limit on what a field may hold.
+ */
+export interface SourceKind {
+  /** The work order's intent. The first line is its title. `{name}` is replaced by the field of that name. */
+  intent: string;
+  /** Every field the intent uses: `'number'` for a non-negative whole number, or a pattern the whole value must match. */
+  fields: Record<string, 'number' | RegExp>;
+  /** Read the facts from where they live. It is given the source's `with` options from the base-branch config. */
+  read(source: { id: string; with: Record<string, unknown> }, ctx: PluginContext & { repo: string; now: Date }): Promise<SourceFact[]>;
+}
+
+/** What any string field from a source kind may hold, whatever its own pattern allows: one short line, no quotes or markup. */
+export const SOURCE_FIELD = /^[A-Za-z0-9][A-Za-z0-9 ._:@\/()+#-]{0,99}$/;
+/** The most facts one source may hand over in one pass. */
+export const SOURCE_FACTS_PER_PASS = 20;
+
+/**
+ * The intent for a fact, or the reason it is not usable. "The work order's
+ * `intent` is fixed wording per trigger kind, with named fields filled from
+ * the trigger": the wording is the plugin's, the fields are checked here.
+ */
+export function sourceIntent(kind: SourceKind, fields: unknown): { intent: string } | { invalid: string } {
+  if (!fields || typeof fields !== 'object') return { invalid: 'it has no fields' };
+  const f = fields as Record<string, unknown>;
+  const extra = Object.keys(f).filter((k) => !(k in kind.fields));
+  if (extra.length) return { invalid: `it has fields the source kind does not declare: ${extra.join(', ').slice(0, 80)}` };
+  for (const [name, rule] of Object.entries(kind.fields)) {
+    const v = f[name];
+    if (rule === 'number') { if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) return { invalid: `the field "${name}" is not a non-negative whole number` }; continue; }
+    if (typeof v !== 'string' || !SOURCE_FIELD.test(v) || !new RegExp(`^(?:${rule.source})$`, rule.flags.replace(/[gy]/g, '')).test(v)) return { invalid: `the field "${name}" did not match the pattern for it` };
+  }
+  return { intent: kind.intent.replace(/\{([A-Za-z0-9_]+)\}/g, (_m, name: string) => String(f[name])) };
+}
+
 /**
  * What a plugin package exports, as its default export or as `plugin`.
  *
@@ -42,11 +84,13 @@ export interface Plugin {
   runners?: Record<string, string>;
   /** Reviewer commands by the name a config gives in `roles.reviewer.use`. Each prints a verdict as JSON. */
   reviewers?: Record<string, string>;
+  /** Source kinds by the name a config gives in `sources[].use`, beside `on: plugin`. They run in the Originator's process. */
+  sources?: Record<string, SourceKind>;
 }
 
-type Kind = 'delivery' | 'signals' | 'runners' | 'reviewers';
-const KINDS: Kind[] = ['delivery', 'signals', 'runners', 'reviewers'];
-const LABEL: Record<Kind, string> = { delivery: 'delivery adapter', signals: 'signal kind', runners: 'runner', reviewers: 'reviewer' };
+type Kind = 'delivery' | 'signals' | 'runners' | 'reviewers' | 'sources';
+const KINDS: Kind[] = ['delivery', 'signals', 'runners', 'reviewers', 'sources'];
+const LABEL: Record<Kind, string> = { delivery: 'delivery adapter', signals: 'signal kind', runners: 'runner', reviewers: 'reviewer', sources: 'source kind' };
 
 /** Names the factory defines itself. A plugin may add names, never replace these. */
 export const RESERVED: Record<Kind, string[]> = {
@@ -54,6 +98,7 @@ export const RESERVED: Record<Kind, string[]> = {
   signals: ['deployment_state', 'http', 'error_rate', 'npm-install'],
   runners: ['builtin', 'command', 'mini-swe-agent', 'claude-code', 'pi', 'codex'],
   reviewers: ['builtin', 'command'],
+  sources: ['check_failed', 'check_flaky', 'revert_followup', 'rollback_followup', 'plugin_gap', 'plugin'],
 };
 
 export class PluginError extends Error {}
@@ -101,6 +146,7 @@ export class PluginRegistry {
   signal(name: string) { return this.find('signals', name); }
   runner(name: string) { return this.find('runners', name); }
   reviewer(name: string) { return this.find('reviewers', name); }
+  source(name: string) { return this.find('sources', name); }
 }
 
 function checkShape(p: unknown, from: string): asserts p is Plugin {
@@ -118,6 +164,15 @@ function checkShape(p: unknown, from: string): asserts p is Plugin {
       if (kind === 'delivery' && typeof v !== 'function') fail(`delivery adapter "${name}" must be a function that returns a Delivery`);
       if (kind === 'signals' && (typeof (v as SignalKind)?.read !== 'function' || typeof (v as SignalKind)?.judge !== 'function')) fail(`signal kind "${name}" needs \`read\` and \`judge\``);
       if ((kind === 'runners' || kind === 'reviewers') && (typeof v !== 'string' || !v.trim())) fail(`${LABEL[kind]} "${name}" must be a shell command`);
+      if (kind === 'sources') {
+        const s = v as Partial<SourceKind> | null;
+        if (typeof s?.read !== 'function') fail(`source kind "${name}" needs \`read\``);
+        if (typeof s!.intent !== 'string' || !s!.intent.trim() || s!.intent.length > 2000) fail(`source kind "${name}" needs \`intent\`, its fixed wording, of at most 2000 characters`);
+        if (!s!.fields || typeof s!.fields !== 'object' || !Object.values(s!.fields).every((r) => r === 'number' || r instanceof RegExp)) fail(`source kind "${name}" needs \`fields\`, each 'number' or a pattern`);
+        // Every placeholder is a declared field, so nothing undeclared can be written into a work order.
+        const undeclared = [...s!.intent!.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1]!).filter((n) => !(n in s!.fields!));
+        if (undeclared.length) fail(`the intent of source kind "${name}" uses fields it does not declare: ${undeclared.join(', ')}`);
+      }
     }
   }
   const unknown = Object.keys(plugin).filter((k) => k !== 'name' && k !== 'api' && !KINDS.includes(k as Kind));
@@ -218,6 +273,7 @@ export function missingFromConfig(config: FactoryConfig, registry: PluginRegistr
     need('delivery', e.observe.use, `delivery environment "${e.id}"`);
     for (const s of e.signals) need('signals', s.use, `signal "${s.id}" of environment "${e.id}"`);
   }
+  for (const s of config.sources) if (s.on === 'plugin') need('sources', s.use!, `source "${s.id}"`);
   return out;
 }
 

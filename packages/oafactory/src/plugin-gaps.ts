@@ -23,7 +23,7 @@ export const NO_DATA_IN_A_ROW = 2;
 export const ROLLBACKS_REFUSED = 2;
 
 type Kind = keyof typeof RESERVED;
-export const GAP_LABEL: Record<string, string> = { delivery: 'delivery adapter', signals: 'signal kind', runners: 'runner', reviewers: 'reviewer' };
+export const GAP_LABEL: Record<string, string> = { delivery: 'delivery adapter', signals: 'signal kind', runners: 'runner', reviewers: 'reviewer', sources: 'source kind' };
 
 const short = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 10);
 
@@ -52,6 +52,7 @@ export function pluginGapTriggers(config: FactoryConfig, ledger: Ledger, repo: s
       need('delivery', e.observe.use);
       for (const s of e.signals) need('signals', s.use);
     }
+    for (const s of config.sources) if (s.on === 'plugin') need('sources', s.use!);
   }
 
   const outcomes = ledger.outcomes(repo);

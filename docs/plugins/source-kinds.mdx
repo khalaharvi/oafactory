@@ -1,0 +1,81 @@
+---
+title: Source kinds
+description: Teach the factory to notice something new and raise work for it, such as an error in production or a failing nightly job.
+---
+
+A source is something the factory may start work from without a person writing the request. Five kinds are built in; see [Self-raised work](/concepts/self-raised-work). A plugin adds more: errors from an error tracker, findings from a scanner, a failing nightly job.
+
+A source kind from a plugin follows every rule a built-in one does. A person authorizes the source once. Its scope, budget and limits come from the config. The change it leads to gets the same tier, evidence and review as any other.
+
+## Write one
+
+```js
+export default {
+  name: 'oafactory-plugin-errors',
+  api: 1,
+  sources: {
+    'error-tracker': {
+      intent: 'Fix the error {error} in {file}\n\n'
+        + 'The error tracker has recorded the error {error} {count} times. It is raised in {file}. '
+        + 'Find the cause, fix it, and add a test.',
+      fields: {
+        error: /[A-Z][A-Za-z]+Error/,
+        file: /[a-z0-9_\/.-]+/,
+        count: 'number',
+      },
+      async read(source, ctx) {
+        const issues = await fetchIssues(source.with.project, ctx.env.TRACKER_TOKEN);
+        return issues
+          .filter((i) => i.events >= source.with.min_events)
+          .map((i) => ({ key: i.id, fields: { error: i.type, file: i.file, count: i.events } }));
+      },
+    },
+  },
+};
+```
+
+| Part | What it is |
+|---|---|
+| `intent` | The work order's wording, fixed in the plugin. The first line becomes the title of the change. `{name}` is replaced by the field of that name |
+| `fields` | Every field the intent uses. `'number'` means a whole number that is not negative. A pattern must match the whole value |
+| `read(source, ctx)` | Fetches the facts. `source.with` holds the options from the config. `ctx.env` is the Originator's environment without any role credential or Git host token; `ctx.repo` and `ctx.now` say where and when |
+
+`read` returns a list of facts. Each has a `key` that names it, so the same fact is acted on once, and the `fields`.
+
+## Use one
+
+```yaml
+sources:
+  - id: production-errors
+    on: plugin
+    use: error-tracker
+    with: { project: widgets, min_events: 50 }
+    scope: { paths: ["src/", "tests/"] }
+    limits: { per_day: 2, usd_per_week: 10 }
+```
+
+```bash
+oafactory sources authorize production-errors --confirm <your name>
+oafactory originate --plugin oafactory-plugin-errors
+```
+
+The options under `with` are part of what the person authorized. Changing them, like changing anything else in the entry, stops the source until a person authorizes it again.
+
+## What the factory does with a fact
+
+The wording of a work order is where text from outside could become an instruction to an agent. So the factory does not trust what `read` returns:
+
+- **Only declared fields are used.** A fact with a field the kind does not declare is dropped. So is one with a field missing.
+- **Each field must look like what it is.** A string must match the kind's own pattern as a whole. It must also pass the factory's limit, whatever the pattern allows: one line of at most 100 characters, made of letters, digits, spaces and `. _ : @ / ( ) + # -`. No quotes, backticks, braces or line breaks.
+- **The intent's wording cannot change.** A plugin whose intent uses a field it does not declare is refused when it is loaded.
+- **An unauthorized source is not read.** The factory does not call `read` for a source no person has authorized.
+- **One pass looks at 20 facts at most.** The source's `limits.per_day` then applies as usual, and what is over the limit becomes a proposal.
+- **A plugin that fails stops only itself.** If `read` throws, takes more than a minute or returns something else, that source raises nothing in that pass.
+
+A dropped fact is reported by `oafactory originate` and is not written to the Ledger.
+
+<Warning>
+A source kind runs in the Originator's process. The factory checks what it returns, not what it does. It is given no role credential, but like any plugin it is code you chose to run, so read it first.
+</Warning>
+
+Put what should never reach an agent in the plugin, not in a field. An error message, a stack trace and a log line are all text someone else can write. Pass the name of the error and the file, and let the agent read the code.

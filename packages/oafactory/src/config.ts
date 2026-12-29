@@ -73,8 +73,12 @@ const delivery = z.object({
  */
 const source = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
-  // `plugin_gap` is an extension: the spec names the first four.
-  on: z.enum(['check_failed', 'check_flaky', 'revert_followup', 'rollback_followup', 'plugin_gap']),
+  // The spec names the first four. `plugin_gap` and `plugin` are extensions.
+  on: z.enum(['check_failed', 'check_flaky', 'revert_followup', 'rollback_followup', 'plugin_gap', 'plugin']),
+  /** With `on: plugin`: the source kind a loaded plugin provides. Whether it resolves is checked when the Originator runs. */
+  use: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/).optional(),
+  /** Options for a plugin's source kind. Part of the entry a person authorizes. */
+  with: z.record(z.unknown()).optional(),
   scope: z.object({ paths: paths.min(1) }).strict(),
   budget: z.object({
     usd_per_run: z.number().positive().optional(),
@@ -84,7 +88,10 @@ const source = z.object({
   limits: z.object({ per_day: z.number().int().positive(), usd_per_week: z.number().positive() }).strict(),
   /** How long an authorization lasts before a person must renew it. */
   review_days: z.number().positive().default(90),
-}).strict();
+}).strict().superRefine((s, ctx) => {
+  if (s.on === 'plugin' && !s.use) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['use'], message: 'a source with `on: plugin` needs `use`, the name of a source kind a plugin provides' });
+  if (s.on !== 'plugin' && (s.use !== undefined || s.with !== undefined)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [s.use !== undefined ? 'use' : 'with'], message: '`use` and `with` are only for a source with `on: plugin`' });
+});
 const sources = z.array(source).refine((s) => new Set(s.map((x) => x.id)).size === s.length, 'source ids must be unique');
 
 export const factorySchema = z.object({

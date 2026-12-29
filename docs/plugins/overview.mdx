@@ -1,6 +1,6 @@
 ---
 title: Plugins
-description: Extend OAFactory with your own delivery adapters, signal kinds, runners and reviewers, shipped as an npm package.
+description: Extend OAFactory with your own delivery adapters, signal kinds, runners, reviewers and source kinds, shipped as an npm package.
 ---
 
 A plugin is an npm package that adds names a factory config can use. OAFactory ships with a few of each kind. A plugin adds more without changing OAFactory itself.
@@ -11,6 +11,7 @@ A plugin is an npm package that adds names a factory config can use. OAFactory s
 | A signal kind | `delivery.environments[].signals[].use` | The Watcher's process, with the Watcher's credentials | [Signal kinds](/plugins/signal-kinds) |
 | A runner | `roles.runner.use` | A shell command in the Sandbox | [Runners and reviewers](/plugins/runners-and-reviewers) |
 | A reviewer | `roles.reviewer.use` | A shell command in the Sandbox | [Runners and reviewers](/plugins/runners-and-reviewers) |
+| A source kind | `sources[].use`, beside `on: plugin` | The Originator's process, with no role credential | [Source kinds](/plugins/source-kinds) |
 
 ## Use a plugin
 
@@ -34,7 +35,7 @@ oafactory-plugin-example  (plugin API 1)
   runners: example-agent
   reviewers: example-reviewer
 
-Built in: runners builtin, command, mini-swe-agent, claude-code, pi, codex; reviewers builtin, command; signal kinds deployment_state, http, error_rate, npm-install; delivery adapters npm.
+Built in: runners builtin, command, mini-swe-agent, claude-code, pi, codex; reviewers builtin, command; signal kinds deployment_state, http, error_rate, npm-install; delivery adapters npm; source kinds check_failed, check_flaky, revert_followup, rollback_followup, plugin_gap, plugin.
 ```
 
 Then use the names in `.oafactory/factory.yaml`:
@@ -71,7 +72,8 @@ A delivery adapter or signal kind is code you give a production credential to. R
 - Share a name with another loaded plugin. The second one is refused, and nothing from it is added.
 - Change what the Gate decides. There is no plugin point for tiers, evidence, the decision procedure, the Ledger or receipts.
 - Put its own code in the Sandbox. A runner or reviewer from a plugin is a command string and nothing more.
-- Add a Git host, a Ledger backend or a source of self-raised work. Sources are not built yet.
+- Decide the scope, budget or limits of work raised from its source kind, or put free text into a work order. Those come from the config and from fixed wording.
+- Add a Git host or a Ledger backend.
 
 ## What is not here yet
 
