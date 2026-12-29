@@ -36,7 +36,7 @@ export function explainWorkOrder(config: FactoryConfig, wo: WorkOrder, opts: Exp
   const shadow = config.autonomy.mode === 'shadow';
   const everything = wo.scope.paths.length === 1 && /^\*+$/.test(wo.scope.paths[0]!);
 
-  const who = (tier: 0 | 1): string => {
+  const who = (tier: 0 | 1 | 2): string => {
     if (shadow) return 'A person decides. The factory only records that it would have said yes.';
     if (!standing.has(tier)) return 'A person decides, until the factory has earned trust at this level.';
     return `The factory may accept it on its own. About 1 in ${Math.max(1, Math.round(1 / Math.max(config.autonomy.audit_rate, 0.0001)))} are still sent to a person as a spot check.`;
@@ -47,7 +47,10 @@ export function explainWorkOrder(config: FactoryConfig, wo: WorkOrder, opts: Exp
   const levels: string[] = [];
   if (tier0.length) levels.push(`Low risk: changes only to ${list(tier0)}, up to ${config.tiers.limits['0']?.max_lines ?? 'any number of'} lines.`, `  Must pass the automated checks and stay within budget.`, `  ${who(0)}`, '');
   if (tier1.length) levels.push(`Moderate risk: changes to ${list(tier1)}, up to ${config.tiers.limits['1']?.max_lines ?? 'any number of'} lines.`, `  Must also add a new test, run every test that ran before, and be approved by the second AI.`, `  ${who(1)}`, '');
-  levels.push('Higher risk: anything larger, or anything the rules do not name.', '  Always goes to a person, with the evidence attached.', '');
+  // Tier 2 can be accepted without a person only where the config sets a Tier 2 size limit (spec v0.2 section 8).
+  levels.push('Higher risk: anything larger, or anything the rules do not name.', config.tiers.limits['2']
+    ? `  Must also pass the hidden checks and a run that exercises the change, and stay within ${config.tiers.limits['2'].max_lines} lines. ${who(2)}`
+    : '  Always goes to a person, with the evidence attached.', '');
   levels.push(`Sensitive: any change to ${list(config.protected, 5)}, or to an existing test.`, '  Always goes to a person. These are the files that define the rules and the checks themselves.');
 
   return [

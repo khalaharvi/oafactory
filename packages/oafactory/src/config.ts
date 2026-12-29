@@ -31,6 +31,8 @@ const runnerRole = role.extend({
 export const DEFAULT_PROMOTE = {
   '0': { after_held: 20, min_agreement: 0.95, max_reverts: 0 },
   '1': { after_held: 50, min_agreement: 0.95, max_reverts: 0 },
+  /** Spec v0.2 section 3. A judgment call until there is data; it has no effect unless `tiers.limits.2` is set. */
+  '2': { after_held: 100, min_agreement: 0.97, max_reverts: 0 },
 } as const;
 
 /**
@@ -104,13 +106,16 @@ export const factorySchema = z.object({
   tiers: z.object({
     default: tier,
     rules: z.array(z.object({ paths: paths.min(1), tier }).strict()).default([]),
-    limits: z.object({ '0': limit.optional(), '1': limit.optional() }).strict().default({}),
+    /** `2` is the Tier 2 size limit of spec v0.2 section 8. Setting it is what lets Tier 2 be considered for merging at all. */
+    limits: z.object({ '0': limit.optional(), '1': limit.optional(), '2': limit.optional() }).strict().default({}),
   }).strict(),
   autonomy: z.object({
     mode: z.enum(['shadow', 'earned']),
-    promote: z.object({ '0': promote.default(DEFAULT_PROMOTE['0']), '1': promote.default(DEFAULT_PROMOTE['1']) })
+    promote: z.object({ '0': promote.default(DEFAULT_PROMOTE['0']), '1': promote.default(DEFAULT_PROMOTE['1']), '2': promote.default(DEFAULT_PROMOTE['2']) })
       .strict().default(DEFAULT_PROMOTE),
     audit_rate: z.number().min(0).max(1).default(0.1),
+    /** Spec v0.2 section 3: "An audit rate per tier. It may raise `audit_rate` for a tier, never lower it." */
+    audit_rate_by_tier: z.object({ '0': z.number().min(0).max(1).optional(), '1': z.number().min(0).max(1).optional(), '2': z.number().min(0).max(1).optional() }).strict().default({}),
     /** Spec v0.2 section 3: "When true the factory raises no work and merges nothing." */
     pause: z.boolean().default(false),
     /**

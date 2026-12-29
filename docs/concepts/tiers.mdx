@@ -23,7 +23,7 @@ The Gate computes the tier with this procedure and no other input. It is determi
    - Otherwise the **highest** tier among the `tiers.rules` that match it.
    - Otherwise `tiers.default`.
 3. The change's tier is the highest file tier.
-4. While the change exceeds the `limits` of its tier, raise it by one. Tiers 2 and 3 have no limits.
+4. While the change exceeds the `limits` of its tier, raise it by one. Tiers 2 and 3 are not raised: a Tier 2 change over `tiers.limits.2` stays Tier 2 and goes to a person.
 5. If the change touches a path outside the work order's `scope.paths`, the decision is escalate, whatever the tier.
 
 Because the highest matching rule wins, the result does not depend on rule order, and adding a rule can only make classification stricter for the files it matches.

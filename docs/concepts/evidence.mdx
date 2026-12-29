@@ -23,7 +23,7 @@ Evidence is a fact about a change, produced by something other than the Worker. 
 |---|---|---|
 | 0 | `checks`, `budget` | Merge, if standing allows |
 | 1 | Tier 0, plus `test_integrity`, `new_test`, `review`, and `holdout` when any are configured | Merge, if standing allows |
-| 2 | Tier 1, plus `behavior` | Escalate with the evidence summary |
+| 2 | Tier 1, plus `behavior` | Escalate with the evidence summary. With a Tier 2 size limit in the config, merge if [every Tier 2 condition](/concepts/standing) holds |
 | 3 | Same as Tier 2 | Escalate, always |
 
 ## Review is weak evidence
@@ -49,4 +49,4 @@ A failed required check may be rerun once. A pass after a failure counts, and th
 
 ## Behavior checks
 
-The spec says `behavior` evidence comes from "a check" without naming a config field for it. This implementation adds `checks.behavior`, a list of check names. With none configured, Tier 2 and 3 changes report `behavior` as missing; they escalate either way.
+The spec says `behavior` evidence comes from "a check" without naming a config field for it. This implementation adds `checks.behavior`, a list of check names. With none configured, Tier 2 and 3 changes report `behavior` as missing; they escalate either way, unless the config enables [Tier 2 merging](/concepts/standing).

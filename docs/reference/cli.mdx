@@ -24,7 +24,7 @@ oafactory <command> [options]
 | `gate <change> [--wait <minutes>] [--no-comment]` | Evaluate one change and write its receipt |
 | `watch [--every <minutes>] [--merge-reverts]` | Watch merged changes; rerun, revert and record outcomes |
 | `standing` | Show standing and promotion progress per tier |
-| `standing --promote <tier> --confirm <name>` | Promote an eligible tier |
+| `standing --promote <tier> --confirm <name>` | Promote an eligible tier: 0, 1, or 2 when the config sets `tiers.limits.2` |
 | `eval <suite.yaml> [--trials <k>] [--task <id,...>] [--baseline <results.json>]` | Run the factory on a fixed set of tasks k times each and grade the outcomes. See [Evaluating the factory](/guides/evals) |
 | `env init` | Write `~/.oafactory/.env`, a private template for every key and token. See [Credentials](/guides/credentials) |
 | `env check [--live] [--repo <owner/name>]` | What is set and where from, without showing values; `--live` tries each credential |
