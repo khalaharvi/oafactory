@@ -8,13 +8,13 @@ import type { Delivery, Deployment, Environment, Signal, SignalReading } from '.
 /** What the adapter needs from outside. Replaced in tests. */
 export interface NpmDeps {
   fetch?: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ status: number; json(): Promise<unknown> }>;
-  exec?: (file: string, args: string[], opts: { env: NodeJS.ProcessEnv; cwd?: string; timeoutMs: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
+  exec?: (file: string, args: string[], opts: { env: NodeJS.ProcessEnv; cwd?: string; timeoutMs: number }) => Promise<{ code: number; stdout: string; stderr: string; /** The command was stopped because it ran out of time. */ timedOut?: boolean }>;
 }
 
 const run: NonNullable<NpmDeps['exec']> = (file, args, opts) => new Promise((resolve) => {
   // No shell: every argument is passed as it is, so a version or a reason cannot become a command.
   execFile(file, args, { env: opts.env, cwd: opts.cwd, timeout: opts.timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
-    resolve({ code: err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0, stdout: String(stdout), stderr: String(stderr) });
+    resolve({ code: err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0, stdout: String(stdout), stderr: String(stderr), timedOut: !!err && (err as { killed?: boolean }).killed === true });
   });
 });
 
@@ -32,6 +32,34 @@ interface Packument {
 
 interface Options { package: string; registry: string; tag: string; prereleases: boolean }
 
+/** Semver precedence, enough to tell which of two published versions is the later release. Build metadata is ignored. */
+export function compareVersions(a: string, b: string): number {
+  const parts = (v: string) => {
+    const s = v.split('+')[0]!;
+    const i = s.indexOf('-');
+    return { core: (i < 0 ? s : s.slice(0, i)).split('.').map(Number), pre: i < 0 ? null : s.slice(i + 1).split('.') };
+  };
+  const x = parts(a);
+  const y = parts(b);
+  for (let i = 0; i < 3; i++) { const d = (x.core[i] ?? 0) - (y.core[i] ?? 0); if (d) return d; }
+  // A prerelease comes before the release it leads to.
+  if (!x.pre || !y.pre) return x.pre ? -1 : y.pre ? 1 : 0;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i];
+    const q = y.pre[i];
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    const d = pn && qn ? Number(p) - Number(q) : pn ? -1 : qn ? 1 : p < q ? -1 : p > q ? 1 : 0;
+    if (d) return d;
+  }
+  return 0;
+}
+
+/** What npm prints when it could not reach the registry. That says nothing about the package. */
+const UNREACHABLE = /\b(ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|E429|E5\d\d)\b/;
+
 function options(environment: Environment): Options {
   const o = environment.observe as Record<string, unknown>;
   if (typeof o.package !== 'string' || !/^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/.test(o.package)) {
@@ -41,7 +69,10 @@ function options(environment: Environment): Options {
   // Not a regular expression: /\/+$/ backtracks on a long run of slashes that does not end the string.
   while (registry.endsWith('/')) registry = registry.slice(0, -1);
   if (!/^https:\/\//.test(registry)) throw new Error(`delivery environment "${environment.id}": observe.registry must be an https URL`);
-  return { package: o.package, registry, tag: typeof o.tag === 'string' ? o.tag : 'latest', prereleases: o.prereleases === true };
+  const tag = typeof o.tag === 'string' ? o.tag : 'latest';
+  // The tag is put on an `npm` command line. One that starts with a dash would be read as an option.
+  if (!/^[A-Za-z][A-Za-z0-9._-]{0,63}$/.test(tag)) throw new Error(`delivery environment "${environment.id}": observe.tag must be a tag name such as latest or next`);
+  return { package: o.package, registry, tag, prereleases: o.prereleases === true };
 }
 
 /** Only what a child process needs to find `npm` and `node`. Nothing else from the Watcher's environment is passed on. */
@@ -67,11 +98,18 @@ export function npmDelivery(environment: Environment, ctx: PluginContext, deps: 
     if (res.status !== 200) throw new Error(`the registry answered ${res.status} for ${o.package}`);
     const doc = (await res.json()) as Packument;
     const out: Deployment[] = [];
-    for (const [version, meta] of Object.entries(doc.versions ?? {})) {
-      const at = doc.time?.[version];
-      // A version with no recorded commit cannot be tied to a change, so it is not a deployment the Watcher can judge.
-      if (!at || !meta.gitHead) continue;
+    const published = Object.entries(doc.versions ?? {}).filter(([version]) => doc.time?.[version])
+      .sort(([a], [b]) => Date.parse(doc.time![a]!) - Date.parse(doc.time![b]!));
+    let highest: string | null = null;
+    for (const [version, meta] of published) {
+      const at = doc.time![version]!;
       if (version.includes('-') && !o.prereleases) continue;
+      // A version lower than one already published is a backport to an older line. It did not replace what installs
+      // by default, so it is not a deployment of this environment, and a rollback must never move the tag to it.
+      if (highest !== null && compareVersions(version, highest) <= 0) continue;
+      highest = version;
+      // A version with no recorded commit cannot be tied to a change, so it is not a deployment the Watcher can judge.
+      if (!meta.gitHead) continue;
       // A deprecated version is one that was withdrawn. The registry does not say by whom.
       out.push({ id: version, environment: environment.id, commit: meta.gitHead, state: meta.deprecated ? 'rolled_back' : 'ready', replaced: null, created_at: at });
     }
@@ -137,6 +175,10 @@ export function npmInstallSignal(deps: NpmDeps = {}): SignalKind {
         const env = bare(ctx.env, { HOME: dir, npm_config_update_notifier: 'false', ...(typeof w.registry === 'string' ? { npm_config_registry: w.registry } : {}) });
         await writeFile(join(dir, 'package.json'), '{"private":true}\n');
         const install = await exec('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', spec], { env, cwd: dir, timeoutMs: 40_000 });
+        // A registry that cannot be reached is no reading, not a bad release: the Watcher asks again until the signal's window ends.
+        if (install.code !== 0 && (install.timedOut || UNREACHABLE.test(`${install.stderr}\n${install.stdout}`))) {
+          return { value: null, source: `npm install ${spec} could not reach the registry: ${install.timedOut ? 'timed out' : lastLine(install)}`.slice(0, 300) };
+        }
         if (install.code !== 0) return { value: 0, source: `npm install ${spec} failed: ${lastLine(install)}`.slice(0, 300) };
         if (!command.length) return { value: 1, source: `npm install ${spec} succeeded` };
         if (!/^[A-Za-z0-9._-]+$/.test(command[0]!)) throw new Error(`signal "${signal.id}": with.run must start with the name of a command the package installs`);

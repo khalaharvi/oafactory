@@ -67,10 +67,15 @@ delivery:
 
 A rollback moves the tag back to the last good version, then deprecates every newer version with a message that names the version to install. It needs `NPM_TOKEN` in the Watcher's environment, with permission to publish the package. Without it the rollback is refused and the Watcher opens an urgent issue. Reading needs no token for a public package.
 
-The `npm-install` signal installs the published version into an empty directory and, if you give `run`, runs a command the package installs. It is healthy when both succeed. Install scripts are not run, and the command is given none of the Watcher's environment.
+The `npm-install` signal installs the published version into an empty directory and, if you give `run`, runs a command the package installs. It is healthy when both succeed. Install scripts are not run, and the command is given none of the Watcher's environment. If npm cannot reach the registry, or the install runs out of time, the signal has no reading and the Watcher asks again. Only a whole window without a reading counts as unhealthy.
+
+<Warning>
+With `run`, the Watcher runs code from the published package as its own operating-system user. The command gets none of the Watcher's environment variables, but it can read and write the files that user can, including the Ledger file. Run the Watcher as a user that owns nothing else, or leave `run` out and rely on the install alone.
+</Warning>
 
 Things to know:
 
+- **One release line per environment.** A version lower than one already published, such as a `1.9.5` backport published after `2.0.0`, is not counted as a deployment. A rollback never moves the tag to it and never deprecates it.
 - **A version with no recorded commit is not seen.** npm records `gitHead` when you publish from a git checkout. Without it the Watcher cannot tie the version to a change, and the change ends as `not_delivered`.
 - **Any deprecated version reads as rolled back**, whoever deprecated it and why.
 - **A rollback does not reach people who already installed the bad version.** The registry does not let a version be withdrawn.

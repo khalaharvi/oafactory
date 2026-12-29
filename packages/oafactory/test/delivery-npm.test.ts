@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseFactoryConfig } from '../src/config.js';
-import { npmDelivery, npmInstallSignal, type NpmDeps } from '../src/delivery/npm.js';
+import { compareVersions, npmDelivery, npmInstallSignal, type NpmDeps } from '../src/delivery/npm.js';
 import type { Environment } from '../src/delivery/index.js';
 import { gate } from '../src/gate.js';
 import { PluginRegistry, checkDelivery, deliveryFromPlugins, missingFromConfig } from '../src/plugins.js';
@@ -198,5 +198,51 @@ describe('a bad release, end to end', () => {
     expect(w.state.versions[version]!.deprecated).toMatch(/Withdrawn by OAFactory; install 1\.2\.0/);
     expect(await r.host.readFile('docs/breaks-install.md', 'main')).toBeNull();
     expect(hasStanding(r.ledger, r.host.repo, 0)).toBe(false);
+  });
+});
+
+describe('npm adapter, found in review', () => {
+  it('does not count a backport to an older line as a deployment, and never rolls back to one', async () => {
+    const w = world({
+      '2.0.0': { gitHead: 'aaa', at: '2026-01-01T00:00:00Z' },
+      '1.9.5': { gitHead: 'lts', at: '2026-01-02T00:00:00Z' },
+      '2.0.1': { gitHead: 'bbb', at: '2026-01-03T00:00:00Z' },
+    });
+    const d = npmDelivery(environment(), { env: { NPM_TOKEN: 't' } }, w.deps);
+    const all = await d.listDeployments('packages');
+    expect(all.map((x) => x.id)).toEqual(['2.0.1', '2.0.0']);
+    // What 2.0.1 replaced is 2.0.0, not the backport published between them.
+    expect(all[0]!.replaced).toBe('aaa');
+    await d.requestRollback('packages', '2.0.0', 'will not install');
+    expect(w.state.tags.latest).toBe('2.0.0');
+    expect(w.state.versions['1.9.5']!.deprecated).toBeUndefined();
+    await expect(d.requestRollback('packages', '1.9.5', 'x')).rejects.toThrow(/no published version 1\.9\.5/);
+  });
+
+  it('orders versions as semver does', () => {
+    const order = ['1.0.0-alpha', '1.0.0-alpha.1', '1.0.0-alpha.beta', '1.0.0-rc.2', '1.0.0-rc.10', '1.0.0', '1.0.1', '1.2.0', '1.10.0', '2.0.0'];
+    for (let i = 1; i < order.length; i++) {
+      expect(compareVersions(order[i]!, order[i - 1]!)).toBeGreaterThan(0);
+      expect(compareVersions(order[i - 1]!, order[i]!)).toBeLessThan(0);
+    }
+    expect(compareVersions('1.2.3+build.5', '1.2.3')).toBe(0);
+  });
+
+  it('has no reading when the registry cannot be reached, so an outage is not taken for a bad release', async () => {
+    const dep = { id: '1.2.0', environment: 'packages', commit: 'ccc', state: 'ready' as const, replaced: null, created_at: '2026-01-03T00:00:00Z' };
+    const signal = { id: 'installs', use: 'npm-install', expect_status: 200, with: { package: 'widgets' } };
+    const failing = (r: { code: number; stdout: string; stderr: string; timedOut?: boolean }) => npmInstallSignal({ exec: async () => r });
+    const outage = await failing({ code: 1, stdout: '', stderr: 'npm error code ETIMEDOUT\nnpm error network request to https://registry.npmjs.org/widgets failed' }).read(signal, dep, { env: {} });
+    expect(outage.value).toBeNull();
+    expect(outage.source).toMatch(/could not reach the registry/);
+    expect((await failing({ code: 1, stdout: '', stderr: '', timedOut: true }).read(signal, dep, { env: {} })).value).toBeNull();
+    expect((await failing({ code: 1, stdout: '', stderr: 'npm error code E503' }).read(signal, dep, { env: {} })).value).toBeNull();
+    // A release that asks for a dependency that does not exist is a bad release.
+    expect((await failing({ code: 1, stdout: '', stderr: 'npm error code ETARGET\nnpm error notarget No matching version found for left-pad@99' }).read(signal, dep, { env: {} })).value).toBe(0);
+  });
+
+  it('refuses a tag that npm would read as an option', () => {
+    expect(() => npmDelivery(environment({ tag: '--otp=1' }), { env: {} })).toThrow(/observe\.tag must be a tag name/);
+    expect(() => npmDelivery(environment({ tag: 'next' }), { env: {} })).not.toThrow();
   });
 });
