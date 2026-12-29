@@ -149,6 +149,14 @@ export function explainReceipt(st: Statement, outcome?: OutcomeRecord): string {
     section('In short', [summary, `Reason given: ${p.decision.reason}`]),
   ];
 
+  if (p.origin?.kind === 'source') {
+    lines.push('', section('Who asked for it', [
+      `Nobody asked for this change directly. The factory raised it from the source "${p.origin.source}" (${Object.entries(p.origin.trigger).map(([k, v]) => `${k} ${v}`).join(', ')}).`,
+      p.authorization ? `${p.authorization.by} authorized that source on ${p.authorization.at.slice(0, 10)}.` : 'No authorization for that source was on record.',
+      'It was judged exactly as a change a person asked for would be.',
+    ]));
+  }
+
   if (p.decision.value !== 'abandon') {
     lines.push('', section('How risky was it judged to be', [
       `${TIER_NAME[p.tier.value][0]!.toUpperCase()}${TIER_NAME[p.tier.value].slice(1)} (tier ${p.tier.value}), because of the files it touched:`,

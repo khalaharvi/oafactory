@@ -34,6 +34,8 @@ export const ENV_VARS: EnvVar[] = [
     purpose: 'Reruns checks and opens reverts', how: 'GitHub fine-grained token: Contents, Pull requests and Actions read/write' },
   { name: 'GITLAB_TOKEN', group: 'Git host role tokens (three distinct credentials; earned mode refuses to start otherwise)', secret: true,
     purpose: 'GitLab token used when no role token is set (shadow mode)', how: 'GitLab project access token with the api scope' },
+  { name: 'OAFACTORY_ORIGINATOR_TOKEN', group: 'Originator token (only for oafactory originate; must differ from the three role tokens)', secret: true,
+    purpose: 'Reads checks and opens proposal issues', how: 'GitHub fine-grained token: Contents, Actions and Checks read; Issues read/write' },
   { name: 'OAFACTORY_SIGNER', group: 'Receipt signing', secret: false,
     purpose: 'sigstore, or local-key for evaluation. Required before any automatic merge' },
   { name: 'OAFACTORY_SIGNING_KEY', group: 'Receipt signing', secret: false,
@@ -160,7 +162,7 @@ export function loadEnvFile(path: string, target: NodeJS.ProcessEnv = process.en
 export type Status = 'ok' | 'missing' | 'problem' | 'unchecked';
 export interface CheckLine { name: string; status: Status; note: string }
 
-const ROLE_TOKENS = ['OAFACTORY_HARNESS_TOKEN', 'OAFACTORY_GATE_TOKEN', 'OAFACTORY_WATCHER_TOKEN'];
+const ROLE_TOKENS = ['OAFACTORY_HARNESS_TOKEN', 'OAFACTORY_GATE_TOKEN', 'OAFACTORY_WATCHER_TOKEN', 'OAFACTORY_ORIGINATOR_TOKEN'];
 
 /**
  * What is set and where from, without ever showing a value. With `live`, each

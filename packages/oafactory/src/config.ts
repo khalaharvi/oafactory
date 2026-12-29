@@ -65,6 +65,25 @@ const delivery = z.object({
   environments: z.array(environment).min(1).refine((e) => new Set(e.map((x) => x.id)).size === e.length, 'environment ids must be unique'),
 }).strict();
 
+/**
+ * Spec v0.2 section 3: a named, configured origin of self-raised work orders.
+ * Its scope and budget are those of every work order it raises.
+ */
+const source = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+  on: z.enum(['check_failed', 'check_flaky', 'revert_followup', 'rollback_followup']),
+  scope: z.object({ paths: paths.min(1) }).strict(),
+  budget: z.object({
+    usd_per_run: z.number().positive().optional(),
+    minutes_per_run: z.number().positive().optional(),
+    max_attempts: z.number().int().positive().optional(),
+  }).strict().optional(),
+  limits: z.object({ per_day: z.number().int().positive(), usd_per_week: z.number().positive() }).strict(),
+  /** How long an authorization lasts before a person must renew it. */
+  review_days: z.number().positive().default(90),
+}).strict();
+const sources = z.array(source).refine((s) => new Set(s.map((x) => x.id)).size === s.length, 'source ids must be unique');
+
 export const factorySchema = z.object({
   apiVersion: z.literal(API_VERSION),
   kind: z.literal('Factory'),
@@ -92,9 +111,19 @@ export const factorySchema = z.object({
     promote: z.object({ '0': promote.default(DEFAULT_PROMOTE['0']), '1': promote.default(DEFAULT_PROMOTE['1']) })
       .strict().default(DEFAULT_PROMOTE),
     audit_rate: z.number().min(0).max(1).default(0.1),
+    /**
+     * Extension: ceilings on all self-raised work together. The v0.2 proposal
+     * asks for "a repository-wide ceiling" and for a weekly limit on proposals
+     * about protected paths, and names a field for neither.
+     */
+    self_raised: z.object({
+      per_day: z.number().int().positive().default(5),
+      protected_proposals_per_week: z.number().int().min(0).default(1),
+    }).strict().default({ per_day: 5, protected_proposals_per_week: 1 }),
   }).strict(),
   watch: z.object({ window_hours: z.number().positive().default(168) }).strict().default({ window_hours: 168 }),
   delivery: delivery.optional(),
+  sources: sources.default([]),
 }).strict();
 
 export type FactoryConfig = z.infer<typeof factorySchema>;
@@ -137,6 +166,7 @@ export const workOrderSchema = z.object({
     minutes_per_run: z.number().positive().optional(),
     max_attempts: z.number().int().positive().optional(),
   }).strict().optional(),
+  origin: z.object({ source: z.string().min(1), trigger: z.record(z.union([z.string(), z.number()])) }).strict().optional(),
 }).strict();
 
 export function parseWorkOrder(text: string): WorkOrder {

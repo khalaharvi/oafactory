@@ -22,6 +22,10 @@ export interface ReceiptPredicate {
   /** What the factory could not establish. Required; may be empty. */
   unverified: string[];
   decision: { value: DecisionValue; mode: 'shadow' | 'earned'; reason: string };
+  /** Spec v0.2 section 10. Who or what asked for the change. Absent when no work order is on record. */
+  origin?: { kind: 'person'; requested_by: string } | { kind: 'source'; source: string; trigger: Record<string, string | number> };
+  /** For a source: the Ledger record in which a person authorized it. Absent when none is current. */
+  authorization?: { record: string; by: string; at: string };
 }
 
 export interface Statement {
